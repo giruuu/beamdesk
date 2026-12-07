@@ -1,0 +1,21 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# Binaries & build outputs
+/agent/bin/
+/relay/bin/
+*.exe
+*.out
+*.test
+
+# Node / Web
+node_modules/
+/web/dist/
+.vite/
+
+# Local certs & env
+*.pem
+*.key
+.env
+.env.local

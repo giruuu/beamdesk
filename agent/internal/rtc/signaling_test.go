@@ -1,0 +1,114 @@
+package rtc
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/giruuu/beamdesk/agent/internal/auth"
+	"github.com/giruuu/beamdesk/agent/internal/server"
+	"github.com/gorilla/websocket"
+	"github.com/pion/webrtc/v4"
+)
+
+func TestSignalingUnauthorized(t *testing.T) {
+	authSvc, err := auth.NewService()
+	if err != nil {
+		t.Fatalf("NewService() error: %v", err)
+	}
+
+	h := server.NewHandler(authSvc, NewSignalingHandler(authSvc, nil, nil, 30), nil)
+	ts := httptest.NewServer(h)
+	defer ts.Close()
+
+	tests := []struct {
+		name string
+		path string
+	}{
+		{name: "missing token", path: "/ws"},
+		{name: "invalid token", path: "/ws?token=not-a-valid-token"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, err := http.Get(ts.URL + tc.path)
+			if err != nil {
+				t.Fatalf("GET %s error: %v", tc.path, err)
+			}
+			defer resp.Body.Close()
+
+			if resp.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("expected 401 Unauthorized, got %d", resp.StatusCode)
+			}
+		})
+	}
+}
+
+func TestSignalingOfferAnswer(t *testing.T) {
+	authSvc, err := auth.NewService()
+	if err != nil {
+		t.Fatalf("NewService() error: %v", err)
+	}
+	tok, err := authSvc.ExchangePIN(authSvc.PIN())
+	if err != nil {
+		t.Fatalf("ExchangePIN() error: %v", err)
+	}
+
+	h := server.NewHandler(authSvc, NewSignalingHandler(authSvc, nil, nil, 30), nil)
+	ts := httptest.NewServer(h)
+	defer ts.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws?token=" + tok
+	conn, resp, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatalf("WebSocket dial error: %v (resp=%v)", err, resp)
+	}
+	defer conn.Close()
+
+	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatalf("NewPeerConnection error: %v", err)
+	}
+	defer pc.Close()
+
+	if _, err := pc.AddTransceiverFromKind(webrtc.RTPCodecTypeVideo, webrtc.RTPTransceiverInit{
+		Direction: webrtc.RTPTransceiverDirectionRecvonly,
+	}); err != nil {
+		t.Fatalf("AddTransceiverFromKind error: %v", err)
+	}
+	if _, err := pc.CreateDataChannel("input", nil); err != nil {
+		t.Fatalf("CreateDataChannel error: %v", err)
+	}
+
+	offer, err := pc.CreateOffer(nil)
+	if err != nil {
+		t.Fatalf("CreateOffer error: %v", err)
+	}
+	if err := pc.SetLocalDescription(offer); err != nil {
+		t.Fatalf("SetLocalDescription error: %v", err)
+	}
+
+	if err := conn.WriteJSON(signalMessage{
+		Type: "offer",
+		SDP:  offer.SDP,
+	}); err != nil {
+		t.Fatalf("WriteJSON offer error: %v", err)
+	}
+
+	for {
+		var msg signalMessage
+		if err := conn.ReadJSON(&msg); err != nil {
+			t.Fatalf("ReadJSON error: %v", err)
+		}
+		if msg.Type == "error" {
+			t.Fatalf("unexpected signaling error: %s", msg.Error)
+		}
+		if msg.Type == "answer" {
+			if msg.SDP == "" {
+				t.Fatal("expected non-empty answer SDP")
+			}
+			return
+		}
+	}
+}

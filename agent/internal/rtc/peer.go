@@ -1,0 +1,205 @@
+package rtc
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"sync"
+	"time"
+
+	"github.com/giruuu/beamdesk/agent/internal/capture"
+	"github.com/giruuu/beamdesk/agent/internal/input"
+	"github.com/pion/interceptor"
+	"github.com/pion/webrtc/v4"
+	"github.com/pion/webrtc/v4/pkg/media"
+)
+
+// Peer wraps a WebRTC PeerConnection that streams H.264 video from a VideoSource
+// and forwards remote input events from the "input" DataChannel to an Injector.
+type Peer struct {
+	pc     *webrtc.PeerConnection
+	cancel context.CancelFunc
+}
+
+// NewPeer creates a configured WebRTC PeerConnection with an H.264 video track
+// and an "input" DataChannel handler.
+func NewPeer(
+	ctx context.Context,
+	sourceFactory func() capture.VideoSource,
+	inj input.Injector,
+	fps int,
+) (*Peer, error) {
+	if fps <= 0 {
+		fps = 60
+	}
+
+	m := &webrtc.MediaEngine{}
+	feedback := []webrtc.RTCPFeedback{
+		{Type: "nack"},
+		{Type: "nack", Parameter: "pli"},
+		{Type: "ccm", Parameter: "fir"},
+	}
+	for _, pt := range []struct {
+		fmtp string
+		pt   webrtc.PayloadType
+	}{
+		{"level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f", 102},
+		{"level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f", 104},
+	} {
+		if err := m.RegisterCodec(webrtc.RTPCodecParameters{
+			RTPCodecCapability: webrtc.RTPCodecCapability{
+				MimeType:     webrtc.MimeTypeH264,
+				ClockRate:    90000,
+				SDPFmtpLine:  pt.fmtp,
+				RTCPFeedback: feedback,
+			},
+			PayloadType: pt.pt,
+		}, webrtc.RTPCodecTypeVideo); err != nil {
+			return nil, fmt.Errorf("register h264 codec: %w", err)
+		}
+	}
+
+	ir := &interceptor.Registry{}
+	if err := webrtc.RegisterDefaultInterceptors(m, ir); err != nil {
+		return nil, fmt.Errorf("register interceptors: %w", err)
+	}
+
+	api := webrtc.NewAPI(
+		webrtc.WithMediaEngine(m),
+		webrtc.WithInterceptorRegistry(ir),
+	)
+	pc, err := api.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		return nil, fmt.Errorf("create peer connection: %w", err)
+	}
+
+	videoTrack, err := webrtc.NewTrackLocalStaticSample(
+		webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264},
+		"video",
+		"beamdesk",
+	)
+	if err != nil {
+		_ = pc.Close()
+		return nil, fmt.Errorf("create video track: %w", err)
+	}
+
+	if _, err := pc.AddTrack(videoTrack); err != nil {
+		_ = pc.Close()
+		return nil, fmt.Errorf("add video track: %w", err)
+	}
+
+	peerCtx, cancel := context.WithCancel(ctx)
+	p := &Peer{
+		pc:     pc,
+		cancel: cancel,
+	}
+
+	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
+		if dc.Label() != "input" {
+			return
+		}
+		dc.OnOpen(func() {
+			log.Printf("input data channel opened")
+		})
+		var firstInput sync.Once
+		dc.OnMessage(func(msg webrtc.DataChannelMessage) {
+			if inj == nil {
+				return
+			}
+			ev, err := input.ParseEvent(msg.Data)
+			if err != nil {
+				log.Printf("parse input event error: %v", err)
+				return
+			}
+			firstInput.Do(func() {
+				log.Printf("receiving input events (first: %s)", ev.Type)
+			})
+			if err := inj.Inject(ev); err != nil {
+				log.Printf("inject input error (%s): %v", ev.Type, err)
+			}
+		})
+	})
+
+	var startOnce sync.Once
+	frameDuration := time.Second / time.Duration(fps)
+
+	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
+		log.Printf("webrtc state: %s", state.String())
+		switch state {
+		case webrtc.PeerConnectionStateConnected:
+			if sourceFactory == nil {
+				return
+			}
+			startOnce.Do(func() {
+				go streamVideo(peerCtx, sourceFactory(), videoTrack, frameDuration)
+			})
+		case webrtc.PeerConnectionStateFailed,
+			webrtc.PeerConnectionStateClosed,
+			webrtc.PeerConnectionStateDisconnected:
+			cancel()
+		}
+	})
+
+	return p, nil
+}
+
+func streamVideo(
+	ctx context.Context,
+	src capture.VideoSource,
+	track *webrtc.TrackLocalStaticSample,
+	frameDuration time.Duration,
+) {
+	if src == nil {
+		return
+	}
+	ch, err := src.Start(ctx)
+	if err != nil {
+		log.Printf("video source start error: %v", err)
+		return
+	}
+
+	startCode := []byte{0x00, 0x00, 0x00, 0x01}
+	var frameBuf []byte
+	frames := 0
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case nal, ok := <-ch:
+			if !ok {
+				return
+			}
+			if len(nal) == 0 {
+				continue
+			}
+
+			frameBuf = append(frameBuf, startCode...)
+			frameBuf = append(frameBuf, nal...)
+
+			nalType := nal[0] & 0x1f
+			if nalType >= 6 && nalType <= 9 {
+				// Accumulate SPS/PPS/SEI/AUD with the upcoming VCL slice into one Access Unit.
+				continue
+			}
+
+			if err := track.WriteSample(media.Sample{
+				Data:     frameBuf,
+				Duration: frameDuration,
+			}); err != nil {
+				log.Printf("write video sample error: %v", err)
+				return
+			}
+			frameBuf = frameBuf[:0]
+			frames++
+			if frames == 1 {
+				log.Printf("streaming H.264 video frames to peer")
+			}
+		}
+	}
+}
+
+// Close cancels the video stream and closes the underlying PeerConnection.
+func (p *Peer) Close() error {
+	p.cancel()
+	return p.pc.Close()
+}

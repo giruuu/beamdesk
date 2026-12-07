@@ -1,0 +1,505 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#0b0f17" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="manifest" href="/manifest.json" />
+    <title>BeamDesk</title>
+    <style>
+      :root {
+        --bg: #0b0f17;
+        --surface: #141b29;
+        --surface-2: #1c2538;
+        --border: #28354f;
+        --text: #e6edf7;
+        --muted: #8b9bb4;
+        --accent: #3b82f6;
+        --accent-active: #2563eb;
+        --danger: #ef4444;
+        --ok: #22c55e;
+      }
+
+      * {
+        box-sizing: border-box;
+        -webkit-tap-highlight-color: transparent;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100dvh;
+        overflow: hidden;
+        background: var(--bg);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      }
+
+      .hidden {
+        display: none !important;
+      }
+
+      /* Pairing Screen */
+      #pair-screen {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        height: 100%;
+        padding: 24px;
+      }
+
+      .pair-card {
+        width: 100%;
+        max-width: 360px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+
+      .pair-card h1 {
+        margin: 0;
+        font-size: 1.35rem;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+      }
+
+      .pair-card p {
+        margin: 0;
+        font-size: 0.9rem;
+        color: var(--muted);
+      }
+
+      #pin-input {
+        width: 100%;
+        padding: 14px 16px;
+        font-size: 1.5rem;
+        letter-spacing: 0.35em;
+        text-align: center;
+        background: var(--bg);
+        color: var(--text);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        outline: none;
+      }
+
+      #pin-input:focus {
+        border-color: var(--accent);
+      }
+
+      #pair-btn {
+        width: 100%;
+        padding: 14px;
+        font-size: 1rem;
+        font-weight: 600;
+        color: #fff;
+        background: var(--accent);
+        border: none;
+        border-radius: 10px;
+        cursor: pointer;
+      }
+
+      #pair-btn:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+
+      #pair-error {
+        min-height: 1.2em;
+        font-size: 0.85rem;
+        color: var(--danger);
+        text-align: center;
+      }
+
+      /* Desktop Screen */
+      #desktop-screen {
+        position: relative;
+        width: 100%;
+        height: 100dvh;
+        background: #000;
+        overflow: hidden;
+      }
+
+      /* Floating Glass Pill HUD */
+      .hud {
+        position: absolute;
+        top: max(10px, env(safe-area-inset-top));
+        right: max(10px, env(safe-area-inset-right));
+        z-index: 20;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 8px;
+        background: rgba(15, 21, 34, 0.72);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 999px;
+        font-size: 0.78rem;
+        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+      }
+
+      .hud-status {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding-left: 4px;
+      }
+
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--muted);
+      }
+
+      .dot.connected {
+        background: var(--ok);
+      }
+
+      .dot.error {
+        background: var(--danger);
+      }
+
+      #stats-text {
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .hud-actions {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+
+      .hud-btn {
+        flex-shrink: 0;
+        background: rgba(255, 255, 255, 0.08);
+        color: var(--text);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 999px;
+        padding: 5px 10px;
+        font-size: 0.78rem;
+        font-weight: 500;
+        cursor: pointer;
+      }
+
+      .hud-btn.active {
+        background: var(--accent);
+        border-color: var(--accent-active);
+        color: #fff;
+      }
+
+      /* Quick Controls Drawer */
+      .controls-sheet {
+        position: absolute;
+        top: calc(max(10px, env(safe-area-inset-top)) + 46px);
+        right: max(10px, env(safe-area-inset-right));
+        z-index: 25;
+        width: 220px;
+        background: rgba(20, 27, 41, 0.92);
+        backdrop-filter: blur(14px);
+        -webkit-backdrop-filter: blur(14px);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 14px;
+        padding: 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+      }
+
+      .sheet-btn {
+        width: 100%;
+        text-align: left;
+        background: rgba(255, 255, 255, 0.06);
+        color: var(--text);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 10px;
+        padding: 9px 12px;
+        font-size: 0.85rem;
+        cursor: pointer;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+
+      .sheet-btn.danger {
+        color: #fca5a5;
+        border-color: rgba(239, 68, 68, 0.3);
+      }
+
+      .video-stage {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #000;
+        overflow: hidden;
+        touch-action: none;
+      }
+
+      #remote-video {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        transform-origin: 0 0;
+        touch-action: none;
+        user-select: none;
+      }
+
+      /* Visual touch ripple */
+      .touch-ripple {
+        position: absolute;
+        width: 34px;
+        height: 34px;
+        margin-left: -17px;
+        margin-top: -17px;
+        border-radius: 50%;
+        border: 2px solid rgba(59, 130, 246, 0.85);
+        background: rgba(59, 130, 246, 0.22);
+        pointer-events: none;
+        z-index: 15;
+        animation: ripple-out 0.35s ease-out forwards;
+      }
+
+      .touch-ripple.right {
+        border-color: rgba(245, 158, 11, 0.9);
+        background: rgba(245, 158, 11, 0.22);
+      }
+
+      /* One-handed right-edge scroll track */
+      .scroll-strip {
+        position: absolute;
+        right: max(6px, env(safe-area-inset-right));
+        top: 50%;
+        transform: translateY(-50%);
+        z-index: 18;
+        width: 26px;
+        height: 44%;
+        min-height: 140px;
+        max-height: 280px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.08);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: rgba(255, 255, 255, 0.5);
+        font-size: 0.75rem;
+        touch-action: none;
+        user-select: none;
+      }
+
+      .scroll-strip.active {
+        background: rgba(59, 130, 246, 0.28);
+        border-color: rgba(59, 130, 246, 0.75);
+        color: #fff;
+      }
+
+      @keyframes ripple-out {
+        from {
+          transform: scale(0.5);
+          opacity: 1;
+        }
+        to {
+          transform: scale(1.4);
+          opacity: 0;
+        }
+      }
+
+      #keyboard-proxy {
+        position: fixed;
+        top: -100px;
+        left: -100px;
+        width: 1px;
+        height: 1px;
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      /* Contextual keyboard shortcut bar */
+      .modifier-bar {
+        position: absolute;
+        bottom: max(10px, env(safe-area-inset-bottom));
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 22;
+        width: min(520px, calc(100% - 20px));
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 8px;
+        background: rgba(15, 21, 34, 0.84);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 14px;
+        overflow-x: auto;
+        scrollbar-width: none;
+      }
+
+      .modifier-bar::-webkit-scrollbar {
+        display: none;
+      }
+
+      .mod-btn {
+        flex: 1 0 auto;
+        min-width: 46px;
+        padding: 8px 8px;
+        font-size: 0.8rem;
+        font-weight: 600;
+        color: var(--text);
+        background: rgba(255, 255, 255, 0.08);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 9px;
+        cursor: pointer;
+      }
+
+      .mod-btn.active {
+        background: var(--accent);
+        border-color: var(--accent-active);
+        color: #fff;
+      }
+
+      .gesture-help {
+        position: absolute;
+        inset: 0;
+        z-index: 30;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+        background: rgba(11, 15, 23, 0.82);
+        backdrop-filter: blur(6px);
+      }
+
+      .gesture-card {
+        width: 100%;
+        max-width: 340px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        font-size: 0.88rem;
+      }
+
+      .gesture-card h2 {
+        margin: 0 0 4px;
+        font-size: 1rem;
+      }
+
+      .gesture-row {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        color: var(--muted);
+      }
+
+      .gesture-row strong {
+        color: var(--text);
+      }
+    </style>
+    <script type="module" crossorigin src="/assets/index-Ncr7ZygW.js"></script>
+  </head>
+  <body>
+    <main id="pair-screen">
+      <form id="pair-form" class="pair-card">
+        <h1>BeamDesk</h1>
+        <p>Enter the 6-digit PIN shown on your desktop.</p>
+        <input
+          id="pin-input"
+          type="tel"
+          inputmode="numeric"
+          autocomplete="one-time-code"
+          maxlength="6"
+          placeholder="000000"
+          required
+        />
+        <button id="pair-btn" type="submit">Connect</button>
+        <div id="pair-error" role="alert"></div>
+      </form>
+    </main>
+
+    <section id="desktop-screen" class="hidden">
+      <header class="hud">
+        <div class="hud-status">
+          <span id="status-dot" class="dot"></span>
+          <span id="status-text" class="hidden">Connecting</span>
+          <span id="stats-text">Connecting</span>
+        </div>
+        <div class="hud-actions">
+          <button id="zoom-reset-btn" class="hud-btn hidden" type="button" title="Reset zoom">1.0x</button>
+          <button id="mode-pill-btn" class="hud-btn" type="button" title="Input Mode">TP</button>
+          <button id="keyboard-btn" class="hud-btn" type="button" title="Keyboard">⌨</button>
+          <button id="menu-btn" class="hud-btn" type="button" title="Controls">⋯</button>
+        </div>
+      </header>
+
+      <div id="controls-sheet" class="controls-sheet hidden" role="menu">
+        <button id="mode-btn" class="sheet-btn" type="button"><span>Input Mode</span><span id="mode-label">Trackpad</span></button>
+        <button id="rotate-btn" class="sheet-btn" type="button"><span>Rotate 90°</span><span id="rotate-label">Off</span></button>
+        <button id="fullscreen-btn" class="sheet-btn" type="button"><span>Fullscreen</span><span>⛶</span></button>
+        <button id="help-btn" class="sheet-btn" type="button"><span>Gestures Guide</span><span>?</span></button>
+        <button id="disconnect-btn" class="sheet-btn danger" type="button"><span>Disconnect</span><span>✕</span></button>
+      </div>
+
+      <div id="gesture-help" class="gesture-help hidden" role="dialog" aria-label="Gesture Guide">
+        <div class="gesture-card">
+          <h2>Mobile Trackpad Gestures</h2>
+          <div class="gesture-row"><strong>1-finger slide</strong><span>Move cursor</span></div>
+          <div class="gesture-row"><strong>1-finger tap</strong><span>Left click</span></div>
+          <div class="gesture-row"><strong>Long-press / 2-finger tap</strong><span>Right click</span></div>
+          <div class="gesture-row"><strong>Tap, then slide</strong><span>Drag / select</span></div>
+          <div class="gesture-row"><strong>2-finger slide</strong><span>Scroll (or pan zoomed)</span></div>
+          <div class="gesture-row"><strong>Pinch</strong><span>Zoom 1x–4x</span></div>
+          <button id="help-close-btn" class="hud-btn" type="button">Got it</button>
+        </div>
+      </div>
+
+      <div class="video-stage">
+        <video id="remote-video" playsinline autoplay muted></video>
+        <div id="scroll-strip" class="scroll-strip" aria-label="Scroll strip">⇕</div>
+      </div>
+
+      <input
+        id="keyboard-proxy"
+        type="text"
+        autocapitalize="off"
+        autocomplete="off"
+        autocorrect="off"
+        spellcheck="false"
+      />
+
+      <footer id="keyboard-bar" class="modifier-bar hidden" aria-label="Keyboard shortcuts">
+        <button class="mod-btn" type="button" data-key="Escape" data-sticky="false">Esc</button>
+        <button class="mod-btn" type="button" data-key="Tab" data-sticky="false">Tab</button>
+        <button class="mod-btn" type="button" data-key="Control" data-sticky="true">Ctrl</button>
+        <button class="mod-btn" type="button" data-key="Meta" data-sticky="true">Cmd</button>
+        <button class="mod-btn" type="button" data-key="Alt" data-sticky="true">Alt</button>
+        <button class="mod-btn" type="button" data-key="ArrowLeft" data-sticky="false">◀</button>
+        <button class="mod-btn" type="button" data-key="ArrowUp" data-sticky="false">▲</button>
+        <button class="mod-btn" type="button" data-key="ArrowDown" data-sticky="false">▼</button>
+        <button class="mod-btn" type="button" data-key="ArrowRight" data-sticky="false">▶</button>
+        <button id="keyboard-done-btn" class="mod-btn" type="button">Done</button>
+      </footer>
+    </section>
+
+  </body>
+</html>
