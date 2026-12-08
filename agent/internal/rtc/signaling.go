@@ -7,6 +7,7 @@ import (
 
 	"github.com/giruuu/beamdesk/agent/internal/auth"
 	"github.com/giruuu/beamdesk/agent/internal/capture"
+	"github.com/giruuu/beamdesk/agent/internal/files"
 	"github.com/giruuu/beamdesk/agent/internal/input"
 	"github.com/gorilla/websocket"
 	"github.com/pion/webrtc/v4"
@@ -14,6 +15,7 @@ import (
 
 type signalMessage struct {
 	Type      string                   `json:"type"`
+	PIN       string                   `json:"pin,omitempty"`
 	SDP       string                   `json:"sdp,omitempty"`
 	Candidate *webrtc.ICECandidateInit `json:"candidate,omitempty"`
 	Error     string                   `json:"error,omitempty"`
@@ -30,7 +32,12 @@ func NewSignalingHandler(
 	sourceFactory func() capture.VideoSource,
 	inj input.Injector,
 	fps int,
+	fileStore ...*files.Store,
 ) http.Handler {
+	var fs *files.Store
+	if len(fileStore) > 0 {
+		fs = fileStore[0]
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := r.URL.Query().Get("token")
 		if authSvc == nil || !authSvc.ValidateToken(token) {
@@ -74,7 +81,12 @@ func NewSignalingHandler(
 					peer = nil
 				}
 
-				p, err := NewPeer(r.Context(), sourceFactory, inj, fps)
+				p, err := NewPeerWithOptions(r.Context(), PeerOptions{
+					SourceFactory: sourceFactory,
+					Injector:      inj,
+					FPS:           fps,
+					FileStore:     fs,
+				})
 				if err != nil {
 					_ = writeJSON(signalMessage{Type: "error", Error: err.Error()})
 					continue

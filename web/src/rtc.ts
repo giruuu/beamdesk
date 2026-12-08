@@ -10,6 +10,7 @@ export type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'err
 export interface RtcClientCallbacks {
   onStateChange?: (state: ConnectionState, detail?: string) => void;
   onStats?: (stats: ConnectionStats) => void;
+  onFileChannel?: (dc: RTCDataChannel | null) => void;
 }
 
 export interface RtcClientOptions {
@@ -19,10 +20,26 @@ export interface RtcClientOptions {
 }
 
 interface SignalingMessage {
-  type: 'offer' | 'answer' | 'candidate' | 'error';
+  type: 'auth' | 'auth_ok' | 'offer' | 'answer' | 'candidate' | 'error';
+  pin?: string;
   sdp?: string;
   candidate?: RTCIceCandidateInit;
   error?: string;
+}
+
+export async function fetchIceServers(baseUrl = ''): Promise<RTCIceServer[]> {
+  try {
+    const url = `${baseUrl.replace(/\/$/, '')}/api/ice`;
+    const res = await fetch(url);
+    if (!res.ok) return [{ urls: 'stun:stun.l.google.com:19302' }];
+    const data = (await res.json()) as { iceServers?: RTCIceServer[] };
+    if (Array.isArray(data.iceServers) && data.iceServers.length > 0) {
+      return data.iceServers;
+    }
+  } catch {
+    // Fallback to default STUN
+  }
+  return [{ urls: 'stun:stun.l.google.com:19302' }];
 }
 
 export async function pairWithPin(pin: string, baseUrl = ''): Promise<string> {
@@ -68,13 +85,26 @@ export class BeamDeskClient {
   }
 
   async connect(token: string, videoEl: HTMLVideoElement): Promise<void> {
+    const wsUrl = this.buildWsUrl(token);
+    await this.startSession(wsUrl, videoEl, this.options.iceServers ?? [{ urls: 'stun:stun.l.google.com:19302' }]);
+  }
+
+  async connectRelay(roomId: string, pin: string, videoEl: HTMLVideoElement): Promise<void> {
+    const iceServers = this.options.iceServers ?? (await fetchIceServers(this.options.baseUrl));
+    const wsUrl = this.buildRelayWsUrl(roomId);
+    await this.startSession(wsUrl, videoEl, iceServers, pin);
+  }
+
+  private async startSession(
+    wsUrl: string,
+    videoEl: HTMLVideoElement,
+    iceServers: RTCIceServer[],
+    relayPin?: string,
+  ): Promise<void> {
     this.disconnect();
     this.callbacks.onStateChange?.('connecting');
 
-    const wsUrl = this.buildWsUrl(token);
-    const pc = new RTCPeerConnection({
-      iceServers: this.options.iceServers ?? [{ urls: 'stun:stun.l.google.com:19302' }],
-    });
+    const pc = new RTCPeerConnection({ iceServers });
     this.pc = pc;
     this.remoteDescriptionSet = false;
     this.pendingCandidates = [];
@@ -83,6 +113,9 @@ export class BeamDeskClient {
 
     const dc = pc.createDataChannel('input', { ordered: true });
     this.inputChannel = dc;
+
+    const fileDc = pc.createDataChannel('file', { ordered: true });
+    this.callbacks.onFileChannel?.(fileDc);
 
     pc.ontrack = (event) => {
       const stream = event.streams[0] ?? new MediaStream([event.track]);
@@ -123,6 +156,10 @@ export class BeamDeskClient {
 
     ws.onopen = async () => {
       try {
+        if (relayPin !== undefined) {
+          this.sendSignal({ type: 'auth', pin: relayPin });
+          return;
+        }
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
         this.sendSignal({
@@ -179,6 +216,7 @@ export class BeamDeskClient {
       this.inputChannel.close();
       this.inputChannel = null;
     }
+    this.callbacks.onFileChannel?.(null);
     if (this.pc) {
       this.pc.close();
       this.pc = null;
@@ -202,6 +240,17 @@ export class BeamDeskClient {
     return `${proto}//${window.location.host}/ws?token=${encoded}`;
   }
 
+  private buildRelayWsUrl(roomId: string): string {
+    const encoded = encodeURIComponent(roomId);
+    if (this.options.baseUrl) {
+      const base = new URL(this.options.baseUrl);
+      const proto = base.protocol === 'https:' ? 'wss:' : 'ws:';
+      return `${proto}//${base.host}/ws?room=${encoded}`;
+    }
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${proto}//${window.location.host}/ws?room=${encoded}`;
+  }
+
   private sendSignal(msg: SignalingMessage): void {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(msg));
@@ -213,6 +262,16 @@ export class BeamDeskClient {
 
     if (msg.type === 'error') {
       this.callbacks.onStateChange?.('error', msg.error ?? 'Signaling error');
+      return;
+    }
+
+    if (msg.type === 'auth_ok') {
+      const offer = await this.pc.createOffer();
+      await this.pc.setLocalDescription(offer);
+      this.sendSignal({
+        type: 'offer',
+        sdp: offer.sdp ?? '',
+      });
       return;
     }
 

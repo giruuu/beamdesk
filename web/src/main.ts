@@ -1,3 +1,4 @@
+import { FileTransferClient, type FileEntry } from './files';
 import { GestureRecognizer, getContainRect, type Rect, type TouchPoint } from './gestures';
 import { BeamDeskClient, pairWithPin } from './rtc';
 import {
@@ -27,6 +28,14 @@ const controlsSheet = document.getElementById('controls-sheet') as HTMLElement;
 const helpBtn = document.getElementById('help-btn') as HTMLButtonElement;
 const helpModal = document.getElementById('gesture-help') as HTMLElement;
 const helpCloseBtn = document.getElementById('help-close-btn') as HTMLButtonElement;
+const filesBtn = document.getElementById('files-btn') as HTMLButtonElement;
+const filesModal = document.getElementById('files-modal') as HTMLElement;
+const filesCloseBtn = document.getElementById('files-close-btn') as HTMLButtonElement;
+const sendFileBtn = document.getElementById('send-file-btn') as HTMLButtonElement;
+const refreshFilesBtn = document.getElementById('refresh-files-btn') as HTMLButtonElement;
+const filePicker = document.getElementById('file-picker') as HTMLInputElement;
+const fileStatus = document.getElementById('file-status') as HTMLElement;
+const fileListEl = document.getElementById('file-list') as HTMLElement;
 const modeBtn = document.getElementById('mode-btn') as HTMLButtonElement;
 const modeLabel = document.getElementById('mode-label') as HTMLElement;
 const rotateBtn = document.getElementById('rotate-btn') as HTMLButtonElement;
@@ -102,26 +111,76 @@ function renderViewport(): void {
   }
 }
 
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function renderFileList(entries: FileEntry[]): void {
+  fileListEl.innerHTML = '';
+  if (entries.length === 0) {
+    fileListEl.innerHTML = '<div style="color:var(--muted);font-size:0.8rem;">No files in shared folder.</div>';
+    return;
+  }
+  for (const entry of entries) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'file-item';
+    const nameSpan = document.createElement('span');
+    nameSpan.textContent = entry.name;
+    const sizeSpan = document.createElement('span');
+    sizeSpan.textContent = formatBytes(entry.size);
+    btn.append(nameSpan, sizeSpan);
+    btn.addEventListener('click', () => {
+      fileTransfer.requestDownload(entry.name);
+    });
+    fileListEl.appendChild(btn);
+  }
+}
+
+const fileTransfer = new FileTransferClient({
+  onFileList: renderFileList,
+  onProgress: (label, ratio) => {
+    fileStatus.textContent = `${label} (${Math.round(ratio * 100)}%)`;
+  },
+  onComplete: (msg) => {
+    fileStatus.textContent = msg;
+  },
+  onError: (err) => {
+    fileStatus.textContent = `Error: ${err}`;
+  },
+});
+
 const client = new BeamDeskClient({
   onStateChange: (state, detail) => {
     statusDot.className = 'dot';
     if (state === 'connected') {
       statusDot.classList.add('connected');
       statusText.textContent = 'Connected';
+      statsText.textContent = 'Connected';
     } else if (state === 'connecting') {
       statusText.textContent = 'Connecting';
+      statsText.textContent = 'Connecting';
     } else if (state === 'error') {
       statusDot.classList.add('error');
       statusText.textContent = detail ?? 'Error';
+      statsText.textContent = detail ?? 'Error';
     } else {
       statusText.textContent = 'Disconnected';
+      statsText.textContent = 'Disconnected';
     }
   },
   onStats: ({ rttMs, fps }) => {
     const parts: string[] = [];
     if (fps !== null) parts.push(`${fps} fps`);
     if (rttMs !== null) parts.push(`${rttMs} ms`);
-    statsText.textContent = parts.join(' · ');
+    if (parts.length > 0) {
+      statsText.textContent = parts.join(' · ');
+    }
+  },
+  onFileChannel: (dc) => {
+    fileTransfer.attach(dc);
   },
 });
 
@@ -167,13 +226,21 @@ function releaseAllStickyModifiers(): void {
   }
 }
 
+const params = new URLSearchParams(window.location.search);
+const relayRoom = params.get('room')?.trim() ?? '';
+
 async function startPairing(pin: string): Promise<void> {
   pairError.textContent = '';
   pairBtn.disabled = true;
   try {
-    const token = await pairWithPin(pin.trim());
-    showDesktop();
-    await client.connect(token, remoteVideo);
+    if (relayRoom) {
+      showDesktop();
+      await client.connectRelay(relayRoom, pin.trim(), remoteVideo);
+    } else {
+      const token = await pairWithPin(pin.trim());
+      showDesktop();
+      await client.connect(token, remoteVideo);
+    }
   } catch (err) {
     pairError.textContent = err instanceof Error ? err.message : 'Pairing failed';
   } finally {
@@ -225,6 +292,43 @@ helpCloseBtn.addEventListener('click', () => {
 helpModal.addEventListener('click', (e) => {
   if (e.target === helpModal) {
     helpModal.classList.add('hidden');
+  }
+});
+
+filesBtn.addEventListener('click', () => {
+  controlsSheet.classList.add('hidden');
+  fileStatus.textContent = '';
+  filesModal.classList.remove('hidden');
+  fileTransfer.requestList();
+});
+
+filesCloseBtn.addEventListener('click', () => {
+  filesModal.classList.add('hidden');
+});
+
+filesModal.addEventListener('click', (e) => {
+  if (e.target === filesModal) {
+    filesModal.classList.add('hidden');
+  }
+});
+
+refreshFilesBtn.addEventListener('click', () => {
+  fileTransfer.requestList();
+});
+
+sendFileBtn.addEventListener('click', () => {
+  filePicker.click();
+});
+
+filePicker.addEventListener('change', async () => {
+  const selected = Array.from(filePicker.files ?? []);
+  filePicker.value = '';
+  for (const f of selected) {
+    try {
+      await fileTransfer.uploadFile(f);
+    } catch (err) {
+      fileStatus.textContent = err instanceof Error ? err.message : 'Upload failed';
+    }
   }
 });
 
@@ -502,7 +606,6 @@ for (const btn of modButtons) {
 }
 
 // Auto-fill PIN if present in QR URL query string (?pin=123456)
-const params = new URLSearchParams(window.location.search);
 const urlPin = params.get('pin');
 if (urlPin) {
   pinInput.value = urlPin;

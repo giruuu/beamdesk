@@ -415,8 +415,36 @@
       .gesture-row strong {
         color: var(--text);
       }
+
+      .file-list {
+        max-height: 220px;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .file-item {
+        width: 100%;
+        text-align: left;
+        background: rgba(255, 255, 255, 0.05);
+        color: var(--text);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 8px;
+        padding: 8px 10px;
+        font-size: 0.82rem;
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        cursor: pointer;
+      }
+
+      .file-item span:last-child {
+        color: var(--muted);
+        flex-shrink: 0;
+      }
     </style>
-    <script type="module" crossorigin src="/assets/index-Ncr7ZygW.js"></script>
+    <script type="module" crossorigin src="/assets/index-CfE1yjQY.js"></script>
   </head>
   <body>
     <main id="pair-screen">
@@ -454,10 +482,25 @@
 
       <div id="controls-sheet" class="controls-sheet hidden" role="menu">
         <button id="mode-btn" class="sheet-btn" type="button"><span>Input Mode</span><span id="mode-label">Trackpad</span></button>
+        <button id="files-btn" class="sheet-btn" type="button"><span>Files</span><span>⇄</span></button>
         <button id="rotate-btn" class="sheet-btn" type="button"><span>Rotate 90°</span><span id="rotate-label">Off</span></button>
         <button id="fullscreen-btn" class="sheet-btn" type="button"><span>Fullscreen</span><span>⛶</span></button>
         <button id="help-btn" class="sheet-btn" type="button"><span>Gestures Guide</span><span>?</span></button>
         <button id="disconnect-btn" class="sheet-btn danger" type="button"><span>Disconnect</span><span>✕</span></button>
+      </div>
+
+      <div id="files-modal" class="gesture-help hidden" role="dialog" aria-label="File Transfer">
+        <div class="gesture-card">
+          <h2>File Transfer</h2>
+          <input id="file-picker" type="file" multiple class="hidden" />
+          <div style="display:flex;gap:8px;">
+            <button id="send-file-btn" class="hud-btn" style="flex:1;background:var(--accent);color:#fff;" type="button">Send to Desktop</button>
+            <button id="refresh-files-btn" class="hud-btn" type="button">Refresh</button>
+          </div>
+          <div id="file-status" style="font-size:0.8rem;color:var(--muted);min-height:1.1em;"></div>
+          <div id="file-list" class="file-list"></div>
+          <button id="files-close-btn" class="hud-btn" type="button">Close</button>
+        </div>
       </div>
 
       <div id="gesture-help" class="gesture-help hidden" role="dialog" aria-label="Gesture Guide">

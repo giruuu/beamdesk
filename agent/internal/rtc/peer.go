@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/giruuu/beamdesk/agent/internal/capture"
+	"github.com/giruuu/beamdesk/agent/internal/files"
 	"github.com/giruuu/beamdesk/agent/internal/input"
 	"github.com/pion/interceptor"
 	"github.com/pion/webrtc/v4"
@@ -21,17 +22,38 @@ type Peer struct {
 	cancel context.CancelFunc
 }
 
-// NewPeer creates a configured WebRTC PeerConnection with an H.264 video track
-// and an "input" DataChannel handler.
+// PeerOptions configures a WebRTC PeerConnection.
+type PeerOptions struct {
+	SourceFactory func() capture.VideoSource
+	Injector      input.Injector
+	FPS           int
+	ICEServers    []webrtc.ICEServer
+	FileStore     *files.Store
+}
+
+// NewPeer creates a configured WebRTC PeerConnection with default options.
 func NewPeer(
 	ctx context.Context,
 	sourceFactory func() capture.VideoSource,
 	inj input.Injector,
 	fps int,
 ) (*Peer, error) {
+	return NewPeerWithOptions(ctx, PeerOptions{
+		SourceFactory: sourceFactory,
+		Injector:      inj,
+		FPS:           fps,
+	})
+}
+
+// NewPeerWithOptions creates a configured WebRTC PeerConnection with H.264 video,
+// "input" DataChannel, optional "file" DataChannel, and ICE servers.
+func NewPeerWithOptions(ctx context.Context, opts PeerOptions) (*Peer, error) {
+	fps := opts.FPS
 	if fps <= 0 {
 		fps = 60
 	}
+	sourceFactory := opts.SourceFactory
+	inj := opts.Injector
 
 	m := &webrtc.MediaEngine{}
 	feedback := []webrtc.RTCPFeedback{
@@ -68,7 +90,9 @@ func NewPeer(
 		webrtc.WithMediaEngine(m),
 		webrtc.WithInterceptorRegistry(ir),
 	)
-	pc, err := api.NewPeerConnection(webrtc.Configuration{})
+	pc, err := api.NewPeerConnection(webrtc.Configuration{
+		ICEServers: opts.ICEServers,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("create peer connection: %w", err)
 	}
@@ -95,7 +119,14 @@ func NewPeer(
 	}
 
 	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
-		if dc.Label() != "input" {
+		switch dc.Label() {
+		case "file":
+			log.Printf("file data channel opened")
+			files.AttachDataChannel(dc, opts.FileStore)
+			return
+		case "input":
+			// handled below
+		default:
 			return
 		}
 		dc.OnOpen(func() {

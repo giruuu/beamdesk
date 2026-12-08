@@ -1,6 +1,9 @@
 package main
 
 import (
+	"crypto/subtle"
+	"encoding/json"
+	"flag"
 	"log"
 	"net/http"
 	"os"
@@ -21,15 +24,32 @@ func (p *peer) writeMessage(messageType int, data []byte) error {
 	return p.conn.WriteMessage(messageType, data)
 }
 
+type iceServer struct {
+	URLs       string `json:"urls"`
+	Username   string `json:"username,omitempty"`
+	Credential string `json:"credential,omitempty"`
+}
+
+type relayOptions struct {
+	Secret  string
+	WebDir  string
+	STUNURL string
+	TURNURL string
+	TURNUsr string
+	TURNPwd string
+}
+
 type relayServer struct {
 	mu       sync.Mutex
 	rooms    map[string][]*peer
 	upgrader websocket.Upgrader
+	opts     relayOptions
 }
 
-func newRelayServer() *relayServer {
+func newRelayServer(opts relayOptions) *relayServer {
 	return &relayServer{
 		rooms: make(map[string][]*peer),
+		opts:  opts,
 		upgrader: websocket.Upgrader{
 			CheckOrigin: func(r *http.Request) bool {
 				return true
@@ -39,11 +59,36 @@ func newRelayServer() *relayServer {
 }
 
 func newRelayHandler() http.Handler {
-	s := newRelayServer()
+	return newRelayHandlerWithOptions(relayOptions{})
+}
+
+func newRelayHandlerWithOptions(opts relayOptions) http.Handler {
+	s := newRelayServer(opts)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", s.handleHealth)
+	mux.HandleFunc("/api/ice", s.handleICE)
 	mux.HandleFunc("/ws", s.handleWS)
+	if opts.WebDir != "" {
+		mux.Handle("/", http.FileServer(http.Dir(opts.WebDir)))
+	}
 	return mux
+}
+
+func (s *relayServer) handleICE(w http.ResponseWriter, r *http.Request) {
+	stun := s.opts.STUNURL
+	if stun == "" {
+		stun = "stun:stun.l.google.com:19302"
+	}
+	servers := []iceServer{{URLs: stun}}
+	if s.opts.TURNURL != "" {
+		servers = append(servers, iceServer{
+			URLs:       s.opts.TURNURL,
+			Username:   s.opts.TURNUsr,
+			Credential: s.opts.TURNPwd,
+		})
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"iceServers": servers})
 }
 
 func (s *relayServer) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -60,7 +105,16 @@ func (s *relayServer) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.mu.Lock()
-	if len(s.rooms[roomID]) >= 2 {
+	roomPeers := s.rooms[roomID]
+	if len(roomPeers) == 0 && s.opts.Secret != "" {
+		got := r.URL.Query().Get("secret")
+		if subtle.ConstantTimeCompare([]byte(got), []byte(s.opts.Secret)) != 1 {
+			s.mu.Unlock()
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+	}
+	if len(roomPeers) >= 2 {
 		s.mu.Unlock()
 		http.Error(w, "room is full", http.StatusConflict)
 		return
@@ -125,6 +179,9 @@ func (s *relayServer) removePeer(roomID string, target *peer) {
 }
 
 func main() {
+	webDirFlag := flag.String("web-dir", os.Getenv("WEB_DIR"), "Optional directory to serve static PWA files")
+	flag.Parse()
+
 	addr := ":8080"
 	if port := strings.TrimSpace(os.Getenv("PORT")); port != "" {
 		if strings.HasPrefix(port, ":") {
@@ -134,8 +191,17 @@ func main() {
 		}
 	}
 
+	opts := relayOptions{
+		Secret:  strings.TrimSpace(os.Getenv("RELAY_SECRET")),
+		WebDir:  strings.TrimSpace(*webDirFlag),
+		STUNURL: strings.TrimSpace(os.Getenv("STUN_URL")),
+		TURNURL: strings.TrimSpace(os.Getenv("TURN_URL")),
+		TURNUsr: strings.TrimSpace(os.Getenv("TURN_USER")),
+		TURNPwd: strings.TrimSpace(os.Getenv("TURN_PASS")),
+	}
+
 	log.Printf("beamdesk relay listening on %s", addr)
-	if err := http.ListenAndServe(addr, newRelayHandler()); err != nil {
+	if err := http.ListenAndServe(addr, newRelayHandlerWithOptions(opts)); err != nil {
 		log.Fatal(err)
 	}
 }
