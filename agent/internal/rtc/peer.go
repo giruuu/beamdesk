@@ -191,6 +191,8 @@ func streamVideo(
 
 	startCode := []byte{0x00, 0x00, 0x00, 0x01}
 	var frameBuf []byte
+	var lastSPS, lastPPS []byte
+	var hasSPS, hasPPS bool
 	frames := 0
 	for {
 		select {
@@ -204,10 +206,30 @@ func streamVideo(
 				continue
 			}
 
+			nalType := nal[0] & 0x1f
+			if nalType == 7 {
+				lastSPS = append(lastSPS[:0], nal...)
+				hasSPS = true
+			} else if nalType == 8 {
+				lastPPS = append(lastPPS[:0], nal...)
+				hasPPS = true
+			}
+
+			// Ensure every IDR keyframe carries SPS+PPS even if the encoder only emits them once.
+			if nalType == 5 {
+				if !hasSPS && len(lastSPS) > 0 {
+					frameBuf = append(frameBuf, startCode...)
+					frameBuf = append(frameBuf, lastSPS...)
+				}
+				if !hasPPS && len(lastPPS) > 0 {
+					frameBuf = append(frameBuf, startCode...)
+					frameBuf = append(frameBuf, lastPPS...)
+				}
+			}
+
 			frameBuf = append(frameBuf, startCode...)
 			frameBuf = append(frameBuf, nal...)
 
-			nalType := nal[0] & 0x1f
 			if nalType >= 6 && nalType <= 9 {
 				// Accumulate SPS/PPS/SEI/AUD with the upcoming VCL slice into one Access Unit.
 				continue
@@ -221,6 +243,8 @@ func streamVideo(
 				return
 			}
 			frameBuf = frameBuf[:0]
+			hasSPS = false
+			hasPPS = false
 			frames++
 			if frames == 1 {
 				log.Printf("streaming H.264 video frames to peer")

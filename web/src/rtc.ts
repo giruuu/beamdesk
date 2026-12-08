@@ -122,9 +122,13 @@ export class BeamDeskClient {
       if (videoEl.srcObject !== stream) {
         videoEl.srcObject = stream;
       }
-      void videoEl.play().catch(() => {
-        // Autoplay may require user gesture on some mobile browsers
-      });
+      const tryPlay = () => {
+        void videoEl.play().catch(() => {
+          // Autoplay may require user gesture on some mobile browsers
+        });
+      };
+      videoEl.onloadedmetadata = tryPlay;
+      tryPlay();
     };
 
     pc.onconnectionstatechange = () => {
