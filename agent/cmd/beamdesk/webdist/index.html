@@ -443,8 +443,32 @@
         color: var(--muted);
         flex-shrink: 0;
       }
+      #desktop-screen.ui-hidden .hud,
+      #desktop-screen.ui-hidden .scroll-strip,
+      #desktop-screen.ui-hidden .controls-sheet {
+        display: none;
+      }
+
+      #show-ui-btn {
+        display: none;
+        position: absolute;
+        top: max(10px, env(safe-area-inset-top));
+        right: max(10px, env(safe-area-inset-right));
+        z-index: 20;
+        padding: 4px 10px;
+        font-size: 0.72rem;
+        color: rgba(255, 255, 255, 0.7);
+        background: rgba(15, 21, 34, 0.45);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 999px;
+        cursor: pointer;
+      }
+
+      #desktop-screen.ui-hidden #show-ui-btn {
+        display: block;
+      }
     </style>
-    <script type="module" crossorigin src="/assets/index-D11M60qn.js"></script>
+    <script type="module" crossorigin src="/assets/index-Dql9TEkm.js"></script>
   </head>
   <body>
     <main id="pair-screen">
@@ -485,9 +509,12 @@
         <button id="files-btn" class="sheet-btn" type="button"><span>Files</span><span>⇄</span></button>
         <button id="rotate-btn" class="sheet-btn" type="button"><span>Rotate 90°</span><span id="rotate-label">Off</span></button>
         <button id="fullscreen-btn" class="sheet-btn" type="button"><span>Fullscreen</span><span>⛶</span></button>
+        <button id="hide-ui-btn" class="sheet-btn" type="button"><span>Hide Controls</span><span>—</span></button>
         <button id="help-btn" class="sheet-btn" type="button"><span>Gestures Guide</span><span>?</span></button>
         <button id="disconnect-btn" class="sheet-btn danger" type="button"><span>Disconnect</span><span>✕</span></button>
       </div>
+
+      <button id="show-ui-btn" type="button">Show</button>
 
       <div id="files-modal" class="gesture-help hidden" role="dialog" aria-label="File Transfer">
         <div class="gesture-card">

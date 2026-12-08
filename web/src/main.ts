@@ -44,6 +44,8 @@ const keyboardBtn = document.getElementById('keyboard-btn') as HTMLButtonElement
 const keyboardBar = document.getElementById('keyboard-bar') as HTMLElement;
 const keyboardDoneBtn = document.getElementById('keyboard-done-btn') as HTMLButtonElement;
 const fullscreenBtn = document.getElementById('fullscreen-btn') as HTMLButtonElement;
+const hideUiBtn = document.getElementById('hide-ui-btn') as HTMLButtonElement;
+const showUiBtn = document.getElementById('show-ui-btn') as HTMLButtonElement;
 const disconnectBtn = document.getElementById('disconnect-btn') as HTMLButtonElement;
 const keyboardProxy = document.getElementById('keyboard-proxy') as HTMLInputElement;
 const modButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.mod-btn'));
@@ -256,7 +258,17 @@ pairForm.addEventListener('submit', (e) => {
 disconnectBtn.addEventListener('click', () => {
   controlsSheet.classList.add('hidden');
   keyboardBar.classList.add('hidden');
+  desktopScreen.classList.remove('ui-hidden');
   showPairing();
+});
+
+hideUiBtn.addEventListener('click', () => {
+  controlsSheet.classList.add('hidden');
+  desktopScreen.classList.add('ui-hidden');
+});
+
+showUiBtn.addEventListener('click', () => {
+  desktopScreen.classList.remove('ui-hidden');
 });
 
 menuBtn.addEventListener('click', () => {
