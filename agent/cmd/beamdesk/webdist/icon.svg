@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="beam-grad" x1="256" y1="360" x2="256" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.15" />
+      <stop offset="100%" stop-color="#3b82f6" stop-opacity="0.95" />
+    </linearGradient>
+    <linearGradient id="accent-grad" x1="96" y1="112" x2="416" y2="344" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60a5fa" />
+      <stop offset="100%" stop-color="#2563eb" />
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded dark background -->
+  <rect width="512" height="512" rx="112" fill="#0b0f17" />
+  <rect x="12" y="12" width="488" height="488" rx="100" stroke="#1e293b" stroke-width="4" />
+
+  <!-- Subtle projection beam cone -->
+  <path d="M176 388 L112 164 L400 164 L336 388 Z" fill="url(#beam-grad)" />
+
+  <!-- Desktop monitor frame -->
+  <rect x="96" y="108" width="320" height="212" rx="28" fill="#0f172a" stroke="url(#accent-grad)" stroke-width="20" />
+
+  <!-- Inner screen glow & beam bars -->
+  <rect x="136" y="152" width="240" height="124" rx="12" fill="#172554" />
+  <path d="M172 238 L224 186 L264 226 L340 168" stroke="#60a5fa" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="340" cy="168" r="14" fill="#93c5fd" />
+
+  <!-- Monitor stand / mobile dock accent -->
+  <path d="M216 320 L296 320 L312 368 L200 368 Z" fill="#3b82f6" />
+  <rect x="164" y="368" width="184" height="24" rx="12" fill="#60a5fa" />
+</svg>

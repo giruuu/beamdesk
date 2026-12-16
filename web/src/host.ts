@@ -193,14 +193,14 @@ export function buildQrImageUrl(selectedIP: string, cacheBust: number, baseUrl =
 export function buildHostConfigPatch(form: HostSettingsFormInput): HostConfigPatch {
   const portNum =
     typeof form.port === 'number' ? form.port : Number.parseInt(String(form.port).trim(), 10);
-  if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
-    throw new Error('Port must be a whole number between 1 and 65535.');
+  if (!Number.isInteger(portNum) || portNum < 1024 || portNum > 65535) {
+    throw new Error('Port must be a whole number between 1024 and 65535.');
   }
 
   const fpsNum =
     typeof form.fps === 'number' ? form.fps : Number.parseInt(String(form.fps).trim(), 10);
-  if (!Number.isInteger(fpsNum) || fpsNum < 1 || fpsNum > 240) {
-    throw new Error('Video smoothness (FPS) must be between 1 and 240.');
+  if (!Number.isInteger(fpsNum) || fpsNum < 1 || fpsNum > 120) {
+    throw new Error('Video smoothness (FPS) must be between 1 and 120.');
   }
 
   const shareDir = form.shareDir.trim();
@@ -823,8 +823,12 @@ export async function initHostDashboard(): Promise<void> {
     const qrCol = el('div', 'host-qr-col');
     const qrFrame = el('div', 'host-qr-frame');
     const qrImg = el('img', 'host-qr-img');
-    qrImg.alt = `BeamDesk pairing QR code for ${status.pairURL}`;
-    qrImg.src = buildQrImageUrl(status.selectedIP, qrCacheBust);
+    const qrIP =
+      status.relayPairURL || !(status.candidateIPs ?? []).some((c) => c.ip === status.selectedIP)
+        ? ''
+        : status.selectedIP;
+    qrImg.alt = `BeamDesk pairing QR code for ${status.relayPairURL || status.pairURL}`;
+    qrImg.src = buildQrImageUrl(qrIP, qrCacheBust);
     const qrFallback = el(
       'div',
       'host-qr-fallback hidden',
@@ -1161,7 +1165,7 @@ export async function initHostDashboard(): Promise<void> {
     const portInput = el('input', 'host-input');
     portInput.id = 'host-port-input';
     portInput.type = 'number';
-    portInput.min = '1';
+    portInput.min = '1024';
     portInput.max = '65535';
     portInput.required = true;
     const portHelp = el(
