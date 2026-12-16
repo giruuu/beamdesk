@@ -8,7 +8,7 @@ export interface ConnectionStats {
 export type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'error';
 
 export interface RtcClientCallbacks {
-  onStateChange?: (state: ConnectionState, detail?: string) => void;
+  onStateChange?: (state: ConnectionState, detail?: string, code?: string) => void;
   onStats?: (stats: ConnectionStats) => void;
   onFileChannel?: (dc: RTCDataChannel | null) => void;
 }
@@ -19,12 +19,98 @@ export interface RtcClientOptions {
   statsIntervalMs?: number;
 }
 
-interface SignalingMessage {
+export interface SignalingMessage {
   type: 'auth' | 'auth_ok' | 'offer' | 'answer' | 'candidate' | 'error';
   pin?: string;
   sdp?: string;
   candidate?: RTCIceCandidateInit;
+  code?: string;
   error?: string;
+}
+
+export interface PairErrorPayload {
+  error?: string;
+  code?: string;
+  remainingAttempts?: number;
+}
+
+export class PairApiError extends Error {
+  readonly status?: number;
+  readonly code?: string;
+  readonly remainingAttempts?: number;
+
+  constructor(
+    message: string,
+    opts: { status?: number; code?: string; remainingAttempts?: number } = {},
+  ) {
+    super(message);
+    this.name = 'PairApiError';
+    this.status = opts.status;
+    this.code = opts.code;
+    this.remainingAttempts = opts.remainingAttempts;
+  }
+}
+
+export function formatPairNetworkError(err: unknown): string {
+  if (err instanceof TypeError) {
+    return 'Cannot reach your computer. Make sure your phone and computer are on the same Wi-Fi network (not Guest Wi-Fi), pause VPNs, or choose another Wi-Fi address on your computer’s BeamDesk Setup page.';
+  }
+  if (err instanceof Error && err.message.trim().length > 0) {
+    return err.message;
+  }
+  return 'Unable to reach your computer. Check your Wi-Fi connection and try again.';
+}
+
+export function formatPairHttpError(status: number, body: PairErrorPayload = {}): string {
+  const isLockedOut =
+    status === 429 ||
+    body.code === 'locked_out' ||
+    (status === 401 && typeof body.remainingAttempts === 'number' && body.remainingAttempts <= 0);
+
+  if (isLockedOut) {
+    return 'Too many incorrect PIN attempts. Pairing is locked—click "New PIN / Unlock" on your computer’s BeamDesk Setup page to get a fresh PIN.';
+  }
+
+  if (status === 401 || body.code === 'invalid_pin') {
+    if (typeof body.remainingAttempts === 'number') {
+      const suffix = body.remainingAttempts === 1 ? '1 attempt left' : `${body.remainingAttempts} attempts left`;
+      return `Incorrect PIN. Check the 6-digit code shown on your computer (${suffix}).`;
+    }
+    if (body.error && body.error.trim().length > 0) {
+      return body.error.trim();
+    }
+    return 'Incorrect PIN. Check the 6-digit code shown on your computer.';
+  }
+
+  if (body.error && body.error.trim().length > 0) {
+    return body.error.trim();
+  }
+  return `Pairing failed (${status})`;
+}
+
+export function formatSignalingError(code?: string, rawError?: string): string {
+  const trimmed = rawError?.trim() ?? '';
+
+  if (code === 'capture_failed') {
+    const reason = trimmed ? ` (${trimmed})` : '';
+    return `Screen capture could not start on your computer${reason}. Open the BeamDesk Setup page (/host) on your computer to check FFmpeg and Screen Recording permissions.`;
+  }
+
+  if (code === 'locked_out') {
+    return 'Pairing is locked after too many wrong PIN attempts. Click "New PIN / Unlock" on your computer’s BeamDesk Setup page.';
+  }
+
+  if (code === 'invalid_pin') {
+    return trimmed || 'Incorrect PIN. Check the 6-digit code shown on your computer.';
+  }
+
+  if (trimmed) {
+    return trimmed;
+  }
+  if (code) {
+    return `Signaling error (${code})`;
+  }
+  return 'Signaling error';
 }
 
 export async function fetchIceServers(baseUrl = ''): Promise<RTCIceServer[]> {
@@ -44,26 +130,44 @@ export async function fetchIceServers(baseUrl = ''): Promise<RTCIceServer[]> {
 
 export async function pairWithPin(pin: string, baseUrl = ''): Promise<string> {
   const url = `${baseUrl.replace(/\/$/, '')}/api/pair`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ pin }),
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin }),
+    });
+  } catch (err) {
+    if (err instanceof TypeError) {
+      throw new PairApiError(formatPairNetworkError(err), {
+        code: 'network_unreachable',
+      });
+    }
+    throw err;
+  }
 
   if (!res.ok) {
-    let message = `Pairing failed (${res.status})`;
+    let body: PairErrorPayload = {};
     try {
-      const body = (await res.json()) as { error?: string };
-      if (body.error) message = body.error;
+      body = (await res.json()) as PairErrorPayload;
     } catch {
       // Ignore non-JSON error bodies
     }
-    throw new Error(message);
+    const inferredCode =
+      body.code ??
+      (res.status === 429 ? 'locked_out' : res.status === 401 ? 'invalid_pin' : undefined);
+    throw new PairApiError(formatPairHttpError(res.status, body), {
+      status: res.status,
+      code: inferredCode,
+      remainingAttempts: body.remainingAttempts,
+    });
   }
 
   const data = (await res.json()) as { token?: string };
   if (!data.token) {
-    throw new Error('Server did not return a session token');
+    throw new PairApiError('Server did not return a session token', {
+      code: 'missing_token',
+    });
   }
   return data.token;
 }
@@ -78,6 +182,7 @@ export class BeamDeskClient {
   private statsTimer: ReturnType<typeof setInterval> | null = null;
   private pendingCandidates: RTCIceCandidateInit[] = [];
   private remoteDescriptionSet = false;
+  private hasError = false;
 
   constructor(callbacks: RtcClientCallbacks = {}, options: RtcClientOptions = {}) {
     this.callbacks = callbacks;
@@ -95,6 +200,11 @@ export class BeamDeskClient {
     await this.startSession(wsUrl, videoEl, iceServers, pin);
   }
 
+  private emitError(detail: string, code?: string): void {
+    this.hasError = true;
+    this.callbacks.onStateChange?.('error', detail, code);
+  }
+
   private async startSession(
     wsUrl: string,
     videoEl: HTMLVideoElement,
@@ -102,6 +212,7 @@ export class BeamDeskClient {
     relayPin?: string,
   ): Promise<void> {
     this.disconnect();
+    this.hasError = false;
     this.callbacks.onStateChange?.('connecting');
 
     const pc = new RTCPeerConnection({ iceServers });
@@ -134,14 +245,20 @@ export class BeamDeskClient {
     pc.onconnectionstatechange = () => {
       switch (pc.connectionState) {
         case 'connected':
+          this.hasError = false;
           this.callbacks.onStateChange?.('connected');
           break;
         case 'failed':
-          this.callbacks.onStateChange?.('error', 'WebRTC connection failed');
+          this.emitError(
+            'WebRTC video connection failed. Check that your phone and computer are on the same Wi-Fi network without Guest Wi-Fi isolation or VPN interference.',
+            'webrtc_failed',
+          );
           break;
         case 'closed':
         case 'disconnected':
-          this.callbacks.onStateChange?.('disconnected');
+          if (!this.hasError) {
+            this.callbacks.onStateChange?.('disconnected');
+          }
           break;
       }
     };
@@ -171,9 +288,9 @@ export class BeamDeskClient {
           sdp: offer.sdp ?? '',
         });
       } catch (err) {
-        this.callbacks.onStateChange?.(
-          'error',
+        this.emitError(
           err instanceof Error ? err.message : 'Failed to create WebRTC offer',
+          'offer_failed',
         );
       }
     };
@@ -183,18 +300,24 @@ export class BeamDeskClient {
         const msg = JSON.parse(String(event.data)) as SignalingMessage;
         await this.handleSignal(msg);
       } catch (err) {
-        this.callbacks.onStateChange?.(
-          'error',
+        this.emitError(
           err instanceof Error ? err.message : 'Invalid signaling message',
+          'invalid_signal',
         );
       }
     };
 
     ws.onerror = () => {
-      this.callbacks.onStateChange?.('error', 'WebSocket signaling error');
+      if (!this.hasError) {
+        this.emitError(
+          'Signaling connection to your computer failed. Verify BeamDesk is running and your phone is on the same Wi-Fi network.',
+          'ws_error',
+        );
+      }
     };
 
     ws.onclose = () => {
+      if (this.hasError) return;
       if (this.pc && this.pc.connectionState !== 'connected') {
         this.callbacks.onStateChange?.('disconnected');
       }
@@ -231,6 +354,7 @@ export class BeamDeskClient {
     }
     this.pendingCandidates = [];
     this.remoteDescriptionSet = false;
+    this.hasError = false;
   }
 
   private buildWsUrl(token: string): string {
@@ -265,7 +389,7 @@ export class BeamDeskClient {
     if (!this.pc) return;
 
     if (msg.type === 'error') {
-      this.callbacks.onStateChange?.('error', msg.error ?? 'Signaling error');
+      this.emitError(formatSignalingError(msg.code, msg.error), msg.code);
       return;
     }
 
