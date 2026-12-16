@@ -1,0 +1,9 @@
+BeamDesk for Windows
+
+1. Extract all files from the ZIP and open Start BeamDesk.bat.
+2. If SmartScreen appears, choose More info > Run anyway only if you
+   trust the download.
+3. If Windows Firewall asks, allow BeamDesk on private networks only.
+4. If FFmpeg is missing, run Install-FFmpeg.bat and restart BeamDesk.
+5. On the same Wi-Fi, scan the QR code with your phone and tap Connect.
+   Keep the window open. Press Ctrl+C there to stop sharing.

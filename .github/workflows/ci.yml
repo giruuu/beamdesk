@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agent/go.mod
+          cache-dependency-path: |
+            agent/go.sum
+            relay/go.sum
+      - name: Test and build web client
+        working-directory: web
+        run: npm ci && npm test && npm run build
+      - name: Sync embedded web client
+        run: |
+          rm -rf agent/cmd/beamdesk/webdist
+          cp -R web/dist agent/cmd/beamdesk/webdist
+      - name: Test agent
+        working-directory: agent
+        run: go test ./...
+      - name: Test relay
+        working-directory: relay
+        run: go test ./...
+      - name: Build native agent
+        working-directory: agent
+        run: go build -ldflags "-s -w" ./cmd/beamdesk
