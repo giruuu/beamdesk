@@ -1,0 +1,93 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to build (e.g. v1.0.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  package:
+    strategy:
+      matrix:
+        include:
+          - os: macos-latest
+            targets: macos-arm64
+          - os: macos-15-intel
+            targets: macos-x64
+          - os: ubuntu-latest
+            targets: windows-x64,relay-linux-x64,relay-linux-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agent/go.mod
+          cache-dependency-path: |
+            agent/go.sum
+            relay/go.sum
+      - name: Package release archives
+        env:
+          PACKAGE_TARGETS: ${{ matrix.targets }}
+        run: make package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.os }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: packages-*
+          merge-multiple: true
+          path: dist
+      - name: Check all five archives and generate checksums
+        working-directory: dist
+        run: |
+          sha256sum BeamDesk-macOS-{arm64,x64}.zip BeamDesk-Windows-x64.zip \
+            BeamDesk-Relay-Linux-{x64,arm64}.tar.gz > SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: BeamDesk ${{ env.RELEASE_TAG }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/SHA256SUMS.txt
+          body: |
+            ## Get started
+            - **macOS** — Choose arm64 for Apple silicon or x64 for Intel. Unzip, read FIRST-TIME-MAC.txt and open BeamDesk.app. Terminal shows your pairing code.
+            - **Windows** — Extract the x64 ZIP, read FIRST-TIME-WINDOWS.txt and run Start BeamDesk.bat. Run Install-FFmpeg.bat if needed.
+            - **Linux relay** — For self-hosted signaling, extract the x64 or arm64 archive and follow README-RELAY.txt.
+
+            On the same Wi-Fi, scan the QR code on your computer with your phone and tap Connect. Press Ctrl+C on the computer to stop.
+
+            SHA256SUMS.txt lists checksums for all five archives.

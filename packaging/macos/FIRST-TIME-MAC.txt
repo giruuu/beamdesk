@@ -1,0 +1,14 @@
+BeamDesk for macOS
+
+1. Unzip the download. On first launch, right-click BeamDesk.app and choose
+   Open. If macOS blocks it, use System Settings > Privacy & Security >
+   Open Anyway only if you trust the download.
+2. BeamDesk opens Terminal. If FFmpeg is missing, install it with Homebrew
+   by running brew install ffmpeg in Terminal, then reopen BeamDesk.
+3. In System Settings > Privacy & Security, grant Terminal Screen Recording
+   (Screen & System Audio Recording on newer Macs) and Accessibility.
+   Quit and reopen Terminal and BeamDesk if prompted.
+4. On the same Wi-Fi, scan the QR code with your phone and tap Connect.
+   Keep the Terminal window open. Press Control+C there to stop sharing.
+
+You can also run Start BeamDesk.command from the folder beside BeamDesk.app.

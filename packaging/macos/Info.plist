@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key>
+    <string>beamdesk</string>
+    <key>CFBundleIdentifier</key>
+    <string>io.github.giruuu.beamdesk</string>
+    <key>CFBundleName</key>
+    <string>BeamDesk</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>BeamDesk shares your screen with your paired device.</string>
+    <key>NSAccessibilityUsageDescription</key>
+    <string>BeamDesk uses Accessibility to let your paired device control the mouse and keyboard.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>BeamDesk connects to your paired device on the local network.</string>
+</dict>
+</plist>

@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+dir=$(cd "$(dirname "$0")" && pwd)
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+
+# Finder has no terminal for the QR code. Open the bundled copy of this
+# launcher as a .command so it also works after moving the app to Applications.
+if [ ! -t 0 ] && [ "${0##*/}" = beamdesk ]; then
+    exec /usr/bin/open -a Terminal "$dir/beamdesk.command"
+fi
+exec "$dir/beamdesk-bin" "$@"
