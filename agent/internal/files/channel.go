@@ -2,9 +2,11 @@ package files
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"os"
+	"sync"
 
 	"github.com/pion/webrtc/v4"
 )
@@ -28,21 +30,17 @@ func AttachDataChannel(dc *webrtc.DataChannel, store *Store) {
 	var (
 		activeFile *os.File
 		activeName string
-		activePath string
+		mu         sync.Mutex
 		written    int64
 		expected   int64
 	)
 
-	resetUpload := func(removePartial bool) {
+	resetUpload := func() {
 		if activeFile != nil {
-			_ = activeFile.Close()
+			store.discardUpload(activeName, activeFile)
 			activeFile = nil
 		}
-		if removePartial && activePath != "" {
-			_ = os.Remove(activePath)
-		}
 		activeName = ""
-		activePath = ""
 		written = 0
 		expected = 0
 	}
@@ -56,24 +54,28 @@ func AttachDataChannel(dc *webrtc.DataChannel, store *Store) {
 	}
 
 	dc.OnClose(func() {
-		resetUpload(true)
+		mu.Lock()
+		defer mu.Unlock()
+		resetUpload()
 	})
 
 	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
+		mu.Lock()
+		defer mu.Unlock()
 		if !msg.IsString {
 			if activeFile == nil {
 				return
 			}
 			if written+int64(len(msg.Data)) > MaxFileSizeBytes {
-				resetUpload(true)
+				resetUpload()
 				sendJSON(ctrlMsg{Type: "file_error", Err: ErrTooLarge.Error()})
 				return
 			}
 			n, err := activeFile.Write(msg.Data)
 			written += int64(n)
 			if err != nil {
-				resetUpload(true)
-				sendJSON(ctrlMsg{Type: "file_error", Err: err.Error()})
+				resetUpload()
+				sendJSON(ctrlMsg{Type: "file_error", Err: "file operation failed"})
 			}
 			return
 		}
@@ -86,24 +88,18 @@ func AttachDataChannel(dc *webrtc.DataChannel, store *Store) {
 
 		switch req.Type {
 		case "file_start":
-			resetUpload(true)
+			resetUpload()
 			if req.Size < 0 || req.Size > MaxFileSizeBytes {
 				sendJSON(ctrlMsg{Type: "file_error", Err: ErrTooLarge.Error()})
 				return
 			}
-			full, savedName, err := store.UniqueUploadPath(req.Name)
+			f, savedName, err := store.upload(req.Name, true)
 			if err != nil {
-				sendJSON(ctrlMsg{Type: "file_error", Err: err.Error()})
-				return
-			}
-			f, err := os.Create(full)
-			if err != nil {
-				sendJSON(ctrlMsg{Type: "file_error", Err: err.Error()})
+				sendJSON(ctrlMsg{Type: "file_error", Err: "cannot create upload"})
 				return
 			}
 			activeFile = f
 			activeName = savedName
-			activePath = full
 			expected = req.Size
 			written = 0
 
@@ -114,7 +110,6 @@ func AttachDataChannel(dc *webrtc.DataChannel, store *Store) {
 			name := activeName
 			_ = activeFile.Close()
 			activeFile = nil
-			activePath = ""
 			activeName = ""
 			if expected > 0 && written != expected {
 				log.Printf("file upload %q size mismatch: got %d, want %d", name, written, expected)
@@ -126,37 +121,28 @@ func AttachDataChannel(dc *webrtc.DataChannel, store *Store) {
 		case "list_files":
 			list, err := store.List()
 			if err != nil {
-				sendJSON(ctrlMsg{Type: "file_error", Err: err.Error()})
+				sendJSON(ctrlMsg{Type: "file_error", Err: "file operation failed"})
 				return
 			}
 			sendJSON(ctrlMsg{Type: "file_list", List: list})
 
 		case "get_file":
-			target, err := store.SafePath(req.Name)
+			f, size, err := store.openDownload(req.Name)
 			if err != nil {
-				sendJSON(ctrlMsg{Type: "file_error", Err: err.Error()})
+				message := "file not found"
+				if errors.Is(err, ErrTooLarge) {
+					message = ErrTooLarge.Error()
+				}
+				sendJSON(ctrlMsg{Type: "file_error", Err: message})
 				return
 			}
-			info, err := os.Stat(target)
-			if err != nil || info.IsDir() {
-				sendJSON(ctrlMsg{Type: "file_error", Err: "file not found"})
-				return
-			}
-			if info.Size() > MaxFileSizeBytes {
-				sendJSON(ctrlMsg{Type: "file_error", Err: ErrTooLarge.Error()})
-				return
-			}
-			f, err := os.Open(target)
-			if err != nil {
-				sendJSON(ctrlMsg{Type: "file_error", Err: err.Error()})
-				return
-			}
+			reader := io.LimitReader(f, size)
 			defer f.Close()
 
-			sendJSON(ctrlMsg{Type: "dl_start", Name: req.Name, Size: info.Size()})
+			sendJSON(ctrlMsg{Type: "dl_start", Name: req.Name, Size: size})
 			buf := make([]byte, chunkSize)
 			for {
-				n, readErr := f.Read(buf)
+				n, readErr := reader.Read(buf)
 				if n > 0 {
 					if err := dc.Send(buf[:n]); err != nil {
 						return
@@ -166,11 +152,11 @@ func AttachDataChannel(dc *webrtc.DataChannel, store *Store) {
 					break
 				}
 				if readErr != nil {
-					sendJSON(ctrlMsg{Type: "file_error", Err: readErr.Error()})
+					sendJSON(ctrlMsg{Type: "file_error", Err: "file read failed"})
 					return
 				}
 			}
-			sendJSON(ctrlMsg{Type: "dl_end", Name: req.Name, Size: info.Size()})
+			sendJSON(ctrlMsg{Type: "dl_end", Name: req.Name, Size: size})
 		}
 	})
 }

@@ -177,6 +177,12 @@ func TestRelaySecretAndOrigin(t *testing.T) {
 		{"header", "key", "", 101},
 		{"legacy&secret=key", "", srv.URL, 101},
 		{"different", "key", "https://other.example", 403},
+		{"same", "key", srv.URL, 101},
+		{"path", "key", srv.URL + "/path", 403},
+		{"null", "key", "null", 403},
+		{"wrong-scheme", "key", "ws" + strings.TrimPrefix(srv.URL, "http"), 403},
+		{"wrong-header&secret=key", "wrong", "", 401},
+		{"duplicate&secret=key&secret=key", "", "", 401},
 	} {
 		headers := http.Header{}
 		if tc.secret != "" {
@@ -192,5 +198,29 @@ func TestRelaySecretAndOrigin(t *testing.T) {
 		if resp == nil || resp.StatusCode != tc.want {
 			t.Errorf("%s: got %v %v", tc.room, resp, err)
 		}
+	}
+}
+
+func TestRelayOriginAndSecretMultiplicity(t *testing.T) {
+	r := httptest.NewRequest("GET", "https://relay.example/ws", nil)
+	r.Header.Set("Origin", "http://relay.example")
+	if relayOrigin(r) {
+		t.Fatal("accepted HTTP origin over TLS")
+	}
+	r.Header.Set("Origin", "https://relay.example")
+	if !relayOrigin(r) {
+		t.Fatal("rejected matching HTTPS origin")
+	}
+	r.Header.Add("Origin", "https://relay.example")
+	if relayOrigin(r) || validSecret([]string{"key", "key"}, "key") {
+		t.Fatal("accepted duplicate headers")
+	}
+}
+
+func TestRelayICENoStore(t *testing.T) {
+	rec := httptest.NewRecorder()
+	newRelayHandlerWithOptions(relayOptions{TURNURL: "turn:test", TURNPwd: "test"}).ServeHTTP(rec, httptest.NewRequest("GET", "/api/ice", nil))
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("ICE response must not be cached")
 	}
 }

@@ -155,3 +155,22 @@ func TestPairErrorContract(t *testing.T) {
 		}
 	}
 }
+
+func TestBoundedRequestBodies(t *testing.T) {
+	handler, host, svc := testHost(t)
+	before, _ := host.Current()
+	pin, attempts := svc.PIN(), svc.RemainingAttempts()
+	for _, path := range []string{"/api/pair", "/api/host/config", "/api/host/permissions", "/api/host/reset-pin"} {
+		for body, want := range map[string]int{
+			"{}{}": 400,
+			"{}" + string(bytes.Repeat([]byte(" "), 64<<10)): 413,
+		} {
+			if w := request(handler, path, body); w.Code != want {
+				t.Errorf("%s (%d bytes): got %d, want %d", path, len(body), w.Code, want)
+			}
+		}
+	}
+	if after, _ := host.Current(); before != after || svc.PIN() != pin || svc.RemainingAttempts() != attempts {
+		t.Fatal("rejected request changed state")
+	}
+}

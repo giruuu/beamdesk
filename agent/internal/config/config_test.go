@@ -86,3 +86,84 @@ func TestShareDir(t *testing.T) {
 		}
 	}
 }
+
+func TestShareHomeAndLinks(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	c := Defaults()
+	for _, dir := range []string{home, "~", "C:relative", `\\server\share`, `\\?\C:\Windows`} {
+		c.ShareDir = dir
+		if c.Validate() == nil {
+			t.Errorf("accepted %q", dir)
+		}
+	}
+	c.ShareDir = "~/Downloads/BeamDesk"
+	if err := c.Validate(); err != nil || c.ShareDir != filepath.Join(home, "Downloads", "BeamDesk") {
+		t.Fatalf("default share: %q, %v", c.ShareDir, err)
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	for _, target := range []string{home, filepath.Join(home, "missing"), "/etc"} {
+		link := filepath.Join(t.TempDir(), "alias")
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		c.ShareDir = link
+		if target != home {
+			c.ShareDir = filepath.Join(link, "new", "folder")
+		}
+		if c.Validate() == nil {
+			t.Errorf("accepted alias to %q", target)
+		}
+	}
+}
+
+func TestConfigPathSafety(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix directory permissions and symlinks")
+	}
+	c := Defaults()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(path, []byte("{}"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0600 {
+		t.Fatal("config update did not restore 0600", err)
+	}
+	for _, target := range []string{dir, path} {
+		link := filepath.Join(t.TempDir(), "link")
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		if target == dir {
+			link = filepath.Join(link, "config.json")
+		}
+		if _, err := Read(link); err == nil || c.Save(link) == nil {
+			t.Fatal("accepted linked config location")
+		}
+	}
+	if err := os.Chmod(dir, 0777); err != nil {
+		t.Fatal(err)
+	}
+	if c.Save(path) == nil {
+		t.Fatal("accepted writable configuration directory")
+	}
+}
+
+func TestSecretFlagDefaults(t *testing.T) {
+	c := Defaults()
+	c.RelaySecret, c.TURNPass = "private", "private"
+	flags := flag.NewFlagSet("test", flag.ContinueOnError)
+	c.BindFlags(flags)
+	for _, name := range []string{"relay-secret", "turn-pass"} {
+		if flags.Lookup(name).DefValue != "" {
+			t.Errorf("secret exposed in help for %s", name)
+		}
+	}
+}

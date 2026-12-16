@@ -42,9 +42,13 @@ func randomRoomID() string {
 func openBrowser(target string) error {
 	switch runtime.GOOS {
 	case "darwin":
-		return exec.Command("open", target).Run()
+		return exec.Command("/usr/bin/open", target).Run()
 	case "windows":
-		return exec.Command("rundll32", "url.dll,FileProtocolHandler", target).Run()
+		system := filepath.Join(os.Getenv("SystemRoot"), "System32")
+		if !filepath.IsAbs(system) {
+			return errors.New("missing Windows system directory")
+		}
+		return exec.Command(filepath.Join(system, "rundll32.exe"), filepath.Join(system, "url.dll")+",FileProtocolHandler", target).Run()
 	default:
 		return exec.Command("xdg-open", target).Run()
 	}

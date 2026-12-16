@@ -1,11 +1,13 @@
 package main
 
 import (
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"flag"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -42,15 +44,36 @@ type relayOptions struct {
 type relayServer struct {
 	mu       sync.Mutex
 	rooms    map[string][]*peer
-	upgrader websocket.Upgrader // Gorilla defaults to same-host Origin checks.
+	upgrader websocket.Upgrader
 	opts     relayOptions
 }
 
 func newRelayServer(opts relayOptions) *relayServer {
 	return &relayServer{
-		rooms: make(map[string][]*peer),
-		opts:  opts,
+		rooms:    make(map[string][]*peer),
+		upgrader: websocket.Upgrader{CheckOrigin: relayOrigin},
+		opts:     opts,
 	}
+}
+
+// Agents omit Origin. Browsers must supply a single HTTP(S) origin matching
+// the external authority. HTTPS may terminate at a reverse proxy.
+func relayOrigin(r *http.Request) bool {
+	origins := r.Header.Values("Origin")
+	if len(origins) == 0 {
+		return true
+	}
+	return len(origins) == 1 && r.Host != "" &&
+		(strings.EqualFold(origins[0], "https://"+r.Host) ||
+			(r.TLS == nil && strings.EqualFold(origins[0], "http://"+r.Host)))
+}
+
+func validSecret(values []string, expected string) bool {
+	if len(values) != 1 {
+		return false
+	}
+	got, want := sha256.Sum256([]byte(values[0])), sha256.Sum256([]byte(expected))
+	return subtle.ConstantTimeCompare(got[:], want[:]) == 1
 }
 
 func newRelayHandler() http.Handler {
@@ -82,6 +105,7 @@ func (s *relayServer) handleICE(w http.ResponseWriter, r *http.Request) {
 			Credential: s.opts.TURNPwd,
 		})
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"iceServers": servers})
 }
@@ -93,7 +117,12 @@ func (s *relayServer) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *relayServer) handleWS(w http.ResponseWriter, r *http.Request) {
-	roomID := strings.TrimSpace(r.URL.Query().Get("room"))
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		http.Error(w, "invalid query", http.StatusBadRequest)
+		return
+	}
+	roomID := strings.TrimSpace(query.Get("room"))
 	if roomID == "" {
 		http.Error(w, "missing room query parameter", http.StatusBadRequest)
 		return
@@ -102,9 +131,13 @@ func (s *relayServer) handleWS(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	roomPeers := s.rooms[roomID]
 	if len(roomPeers) == 0 && s.opts.Secret != "" {
-		secret := []byte(s.opts.Secret)
-		if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Relay-Secret")), secret) != 1 &&
-			subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("secret")), secret) != 1 {
+		// Older clients use a query parameter. Never log the request URL
+		// or allow a query value to override an explicit header.
+		values := r.Header.Values("X-Relay-Secret")
+		if len(values) == 0 {
+			values = query["secret"]
+		}
+		if !validSecret(values, s.opts.Secret) {
 			s.mu.Unlock()
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return

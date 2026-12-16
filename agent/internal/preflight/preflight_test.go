@@ -81,3 +81,40 @@ func TestPortFallback(t *testing.T) {
 		t.Fatal("unexpected fallback", p)
 	}
 }
+
+func TestResolveFFmpeg(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	name := "ffmpeg"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, nil, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveFFmpeg(path); got != path {
+		t.Fatal("executable not resolved", got)
+	}
+	for _, candidate := range []string{dir, "./" + name, path + " -version", path + ";echo"} {
+		if got := ResolveFFmpeg(candidate); got != "" {
+			t.Fatalf("accepted %q as %q", candidate, got)
+		}
+	}
+	if runtime.GOOS == "windows" {
+		path := filepath.Join(dir, "ffmpeg.bat")
+		if err := os.WriteFile(path, nil, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if ResolveFFmpeg(path) != "" {
+			t.Fatal("accepted a batch file")
+		}
+	} else {
+		if err := os.Chmod(path, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if ResolveFFmpeg(path) != "" {
+			t.Fatal("accepted a non-executable file")
+		}
+	}
+}
