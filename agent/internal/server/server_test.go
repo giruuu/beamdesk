@@ -130,3 +130,28 @@ func TestPairEndpoint(t *testing.T) {
 		}
 	})
 }
+
+func TestPairErrorContract(t *testing.T) {
+	svc, err := auth.NewService()
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(svc, nil, nil)
+	for i := 1; i <= 6; i++ {
+		w := request(handler, "/api/pair", `{"pin":"bad"}`)
+		var result struct {
+			Code, Error       string
+			RemainingAttempts int
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		if i < 5 {
+			if w.Code != 401 || result.Code != "invalid_pin" || result.RemainingAttempts != 5-i || result.Error != "That PIN didn't match. Check the 6-digit code shown on your computer." {
+				t.Fatal(w.Code, result)
+			}
+		} else if w.Code != 429 || result.Code != "locked_out" || result.RemainingAttempts != 0 || result.Error != "Too many wrong PIN attempts. Click 'New PIN / Unlock' in BeamDesk on your computer (or restart BeamDesk) to try again." {
+			t.Fatal(w.Code, result)
+		}
+	}
+}

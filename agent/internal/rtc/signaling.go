@@ -14,6 +14,7 @@ import (
 )
 
 type signalMessage struct {
+	Code      string                   `json:"code,omitempty"`
 	Type      string                   `json:"type"`
 	PIN       string                   `json:"pin,omitempty"`
 	SDP       string                   `json:"sdp,omitempty"`
@@ -21,8 +22,11 @@ type signalMessage struct {
 	Error     string                   `json:"error,omitempty"`
 }
 
-var wsUpgrader = websocket.Upgrader{
-	CheckOrigin: func(r *http.Request) bool { return true },
+// Gorilla's default CheckOrigin requires a matching host when Origin is set.
+var wsUpgrader websocket.Upgrader
+
+func signalError(write func(signalMessage) error) func(string, string) {
+	return func(code, message string) { _ = write(signalMessage{Type: "error", Code: code, Error: message}) }
 }
 
 // NewSignalingHandler returns an http.Handler that authenticates WebSocket
@@ -38,6 +42,13 @@ func NewSignalingHandler(
 	if len(fileStore) > 0 {
 		fs = fileStore[0]
 	}
+	return NewSignalingHandlerWithOptions(authSvc, func() PeerOptions {
+		return PeerOptions{SourceFactory: sourceFactory, Injector: inj, FPS: fps, FileStore: fs}
+	})
+}
+
+// NewSignalingHandlerWithOptions snapshots live settings for each offer.
+func NewSignalingHandlerWithOptions(authSvc *auth.Service, options func() PeerOptions) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := r.URL.Query().Get("token")
 		if authSvc == nil || !authSvc.ValidateToken(token) {
@@ -81,12 +92,9 @@ func NewSignalingHandler(
 					peer = nil
 				}
 
-				p, err := NewPeerWithOptions(r.Context(), PeerOptions{
-					SourceFactory: sourceFactory,
-					Injector:      inj,
-					FPS:           fps,
-					FileStore:     fs,
-				})
+				opts := options()
+				opts.OnError = signalError(writeJSON)
+				p, err := NewPeerWithOptions(r.Context(), opts)
 				if err != nil {
 					_ = writeJSON(signalMessage{Type: "error", Error: err.Error()})
 					continue

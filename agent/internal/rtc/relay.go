@@ -3,6 +3,7 @@ package rtc
 import (
 	"context"
 	"log"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
@@ -15,15 +16,17 @@ import (
 
 // RelayConfig configures an outbound WebSocket signaling connection to a relay.
 type RelayConfig struct {
-	RelayURL    string
-	RoomID      string
-	RelaySecret string
-	Auth        *auth.Service
-	PeerOpts    PeerOptions
+	RelayURL       string
+	RoomID         string
+	RelaySecret    string
+	Auth           *auth.Service
+	PeerOpts       PeerOptions
+	GetPeerOptions func() PeerOptions
+	GetRelaySecret func() string
 }
 
 // BuildRelayWSURL converts an http(s) or ws(s) relay base URL into a room WebSocket URL.
-func BuildRelayWSURL(relayURL, roomID, secret string) (string, error) {
+func BuildRelayWSURL(relayURL, roomID, _ string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(relayURL))
 	if err != nil {
 		return "", err
@@ -34,14 +37,13 @@ func BuildRelayWSURL(relayURL, roomID, secret string) (string, error) {
 	case "https":
 		u.Scheme = "wss"
 	}
+	u.Path = strings.TrimRight(u.Path, "/")
 	if !strings.HasSuffix(u.Path, "/ws") {
-		u.Path = strings.TrimRight(u.Path, "/") + "/ws"
+		u.Path += "/ws"
 	}
 	q := u.Query()
 	q.Set("room", roomID)
-	if secret != "" {
-		q.Set("secret", secret)
-	}
+	q.Del("secret")
 	u.RawQuery = q.Encode()
 	return u.String(), nil
 }
@@ -51,7 +53,7 @@ func BuildRelayWSURL(relayURL, roomID, secret string) (string, error) {
 func RunRelayLoop(ctx context.Context, cfg RelayConfig) {
 	wsURL, err := BuildRelayWSURL(cfg.RelayURL, cfg.RoomID, cfg.RelaySecret)
 	if err != nil {
-		log.Printf("invalid relay url: %v", err)
+		log.Print("invalid relay URL")
 		return
 	}
 
@@ -59,8 +61,15 @@ func RunRelayLoop(ctx context.Context, cfg RelayConfig) {
 		if ctx.Err() != nil {
 			return
 		}
+		if cfg.GetRelaySecret != nil {
+			cfg.RelaySecret = cfg.GetRelaySecret()
+		}
 		if err := runSingleRelayConn(ctx, wsURL, cfg); err != nil && ctx.Err() == nil {
-			log.Printf("relay connection closed (%v); reconnecting in 2s...", err)
+			message := err.Error()
+			if cfg.RelaySecret != "" {
+				message = strings.ReplaceAll(message, cfg.RelaySecret, "[redacted]")
+			}
+			log.Printf("relay connection closed (%s); reconnecting in 2s...", message)
 		}
 		select {
 		case <-ctx.Done():
@@ -71,17 +80,19 @@ func RunRelayLoop(ctx context.Context, cfg RelayConfig) {
 }
 
 func runSingleRelayConn(ctx context.Context, wsURL string, cfg RelayConfig) error {
-	conn, _, err := websocket.DefaultDialer.DialContext(ctx, wsURL, nil)
+	headers := http.Header{}
+	if cfg.RelaySecret != "" {
+		headers.Set("X-Relay-Secret", cfg.RelaySecret)
+	}
+	conn, _, err := websocket.DefaultDialer.DialContext(ctx, wsURL, headers)
 	if err != nil {
 		return err
 	}
 	log.Printf("connected to signaling relay (room=%s)", cfg.RoomID)
 	defer conn.Close()
 
-	go func() {
-		<-ctx.Done()
-		_ = conn.Close()
-	}()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 
 	var writeMu sync.Mutex
 	writeJSON := func(msg signalMessage) error {
@@ -129,7 +140,12 @@ func runSingleRelayConn(ctx context.Context, wsURL string, cfg RelayConfig) erro
 				_ = peer.Close()
 				peer = nil
 			}
-			p, err := NewPeerWithOptions(ctx, cfg.PeerOpts)
+			opts := cfg.PeerOpts
+			if cfg.GetPeerOptions != nil {
+				opts = cfg.GetPeerOptions()
+			}
+			opts.OnError = signalError(writeJSON)
+			p, err := NewPeerWithOptions(ctx, opts)
 			if err != nil {
 				_ = writeJSON(signalMessage{Type: "error", Error: err.Error()})
 				continue

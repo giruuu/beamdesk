@@ -1,6 +1,7 @@
 package main
 
 import (
+	"flag"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -142,4 +143,54 @@ func TestRelayRoomValidationAndCapacity(t *testing.T) {
 		t.Fatalf("expected new client to join after disconnect, got: %v", err)
 	}
 	_ = c3.Close()
+}
+
+func TestFlags(t *testing.T) {
+	for key, val := range map[string]string{"PORT": ":8090", "WEB_DIR": "www", "RELAY_SECRET": "secret-env", "STUN_URL": "stun:test", "TURN_URL": "turn:test", "TURN_USER": "Alice", "TURN_PASS": "password-env"} {
+		t.Setenv(key, val)
+	}
+	f := flag.NewFlagSet("relay", flag.ContinueOnError)
+	addr, opts, err := parseFlags(f, nil)
+	if err != nil || addr != ":8090" || opts != (relayOptions{"secret-env", "www", "stun:test", "turn:test", "Alice", "password-env"}) {
+		t.Fatal(addr, opts, err)
+	}
+	var help strings.Builder
+	f.SetOutput(&help)
+	f.PrintDefaults()
+	if strings.Contains(help.String(), "-env") {
+		t.Fatal("credentials in help")
+	}
+	addr, opts, err = parseFlags(flag.NewFlagSet("relay", flag.ContinueOnError), []string{"--port", "8123", "--web-dir", "newdir", "--stun", "s", "--turn", "t", "--turn-user", "Bob", "--turn-pass", "pass", "--secret", "key"})
+	if err != nil || addr != ":8123" || opts != (relayOptions{"key", "newdir", "s", "t", "Bob", "pass"}) {
+		t.Fatal(addr, opts, err)
+	}
+}
+
+func TestRelaySecretAndOrigin(t *testing.T) {
+	srv := httptest.NewServer(newRelayHandlerWithOptions(relayOptions{Secret: "key"}))
+	defer srv.Close()
+	for _, tc := range []struct {
+		room, secret, origin string
+		want                 int
+	}{
+		{"noauth", "", "", 401},
+		{"header", "key", "", 101},
+		{"legacy&secret=key", "", srv.URL, 101},
+		{"different", "key", "https://other.example", 403},
+	} {
+		headers := http.Header{}
+		if tc.secret != "" {
+			headers.Set("X-Relay-Secret", tc.secret)
+		}
+		if tc.origin != "" {
+			headers.Set("Origin", tc.origin)
+		}
+		conn, resp, err := websocket.DefaultDialer.Dial(wsURL(srv.URL, "/ws?room="+tc.room), headers)
+		if conn != nil {
+			conn.Close()
+		}
+		if resp == nil || resp.StatusCode != tc.want {
+			t.Errorf("%s: got %v %v", tc.room, resp, err)
+		}
+	}
 }

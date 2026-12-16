@@ -1,6 +1,8 @@
 package rtc
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -109,6 +111,73 @@ func TestSignalingOfferAnswer(t *testing.T) {
 				t.Fatal("expected non-empty answer SDP")
 			}
 			return
+		}
+	}
+}
+
+func TestSignalingOrigin(t *testing.T) {
+	svc, err := auth.NewService()
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := svc.ExchangePIN(svc.PIN())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(NewSignalingHandler(svc, nil, nil, 30))
+	defer srv.Close()
+	for origin, want := range map[string]int{srv.URL: 101, "https://other.example": 403} {
+		conn, resp, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/?token="+token, http.Header{"Origin": {origin}})
+		if conn != nil {
+			conn.Close()
+		}
+		if resp == nil || resp.StatusCode != want {
+			t.Errorf("origin %s got %v %v", origin, resp, err)
+		}
+	}
+}
+
+func TestRelaySecretHeader(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Relay-Secret") != "private" || r.URL.RawQuery != "room=test" || r.URL.Path != "/ws" {
+			t.Error("incorrect relay handshake")
+		}
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv.Close()
+	endpoint, err := BuildRelayWSURL(srv.URL+"?secret=old", "test", "private")
+	if err != nil || strings.Contains(endpoint, "private") || strings.Contains(endpoint, "secret") {
+		t.Fatal("unexpected relay URL", err)
+	}
+	if err := runSingleRelayConn(context.Background(), endpoint, RelayConfig{RelaySecret: "private"}); !errors.Is(err, websocket.ErrBadHandshake) {
+		t.Fatal("expected handshake refusal", err)
+	}
+}
+
+type failingCapture struct{ immediateExit bool }
+
+func (s failingCapture) Start(context.Context) (<-chan []byte, error) {
+	if s.immediateExit {
+		ch := make(chan []byte)
+		close(ch)
+		return ch, nil
+	}
+	return nil, errors.New("no FFmpeg")
+}
+
+func TestCaptureFailure(t *testing.T) {
+	for _, exit := range []bool{true, false} {
+		var messages []signalMessage
+		onError := signalError(func(msg signalMessage) error { messages = append(messages, msg); return nil })
+		streamVideo(context.Background(), failingCapture{exit}, nil, 0, onError)
+		if len(messages) != 1 || messages[0].Type != "error" || messages[0].Code != "capture_failed" || messages[0].Error != "Connected, but your computer couldn't start screen sharing yet. Check the BeamDesk setup page on your computer (FFmpeg / Screen Recording permission)." {
+			t.Fatal(messages)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		streamVideo(ctx, failingCapture{exit}, nil, 0, onError)
+		if len(messages) != 1 {
+			t.Fatal("cancellation reported as failure")
 		}
 	}
 }

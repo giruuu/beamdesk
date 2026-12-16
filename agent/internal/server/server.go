@@ -34,7 +34,12 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 // NewHandler constructs the HTTP handler for health checks, pairing,
 // WebSocket upgrades, and embedded static frontend assets.
 func NewHandler(authSvc *auth.Service, wsHandler http.Handler, staticFS fs.FS) http.Handler {
+	return NewHandlerWithHost(authSvc, wsHandler, staticFS, nil)
+}
+
+func NewHandlerWithHost(authSvc *auth.Service, wsHandler http.Handler, staticFS fs.FS, host *Host) http.Handler {
 	mux := http.NewServeMux()
+	registerHost(mux, host, authSvc, staticFS)
 
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, healthResponse{OK: true})
@@ -49,11 +54,13 @@ func NewHandler(authSvc *auth.Service, wsHandler http.Handler, staticFS fs.FS) h
 
 		tok, err := authSvc.ExchangePIN(req.PIN)
 		if err != nil {
-			status := http.StatusUnauthorized
-			if errors.Is(err, auth.ErrLockedOut) {
-				status = http.StatusTooManyRequests
+			status, code, message := http.StatusUnauthorized, "invalid_pin", "That PIN didn't match. Check the 6-digit code shown on your computer."
+			remaining := authSvc.RemainingAttempts()
+			if errors.Is(err, auth.ErrLockedOut) || remaining == 0 {
+				status, code, message = http.StatusTooManyRequests, "locked_out", "Too many wrong PIN attempts. Click 'New PIN / Unlock' in BeamDesk on your computer (or restart BeamDesk) to try again."
+				remaining = 0
 			}
-			writeJSON(w, status, errorResponse{Error: err.Error()})
+			writeJSON(w, status, map[string]any{"error": message, "code": code, "remainingAttempts": remaining})
 			return
 		}
 

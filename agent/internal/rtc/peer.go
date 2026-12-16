@@ -29,6 +29,7 @@ type PeerOptions struct {
 	FPS           int
 	ICEServers    []webrtc.ICEServer
 	FileStore     *files.Store
+	OnError       func(code, message string)
 }
 
 // NewPeer creates a configured WebRTC PeerConnection with default options.
@@ -162,7 +163,7 @@ func NewPeerWithOptions(ctx context.Context, opts PeerOptions) (*Peer, error) {
 				return
 			}
 			startOnce.Do(func() {
-				go streamVideo(peerCtx, sourceFactory(), videoTrack, frameDuration)
+				go streamVideo(peerCtx, sourceFactory(), videoTrack, frameDuration, opts.OnError)
 			})
 		case webrtc.PeerConnectionStateFailed,
 			webrtc.PeerConnectionStateClosed,
@@ -179,13 +180,21 @@ func streamVideo(
 	src capture.VideoSource,
 	track *webrtc.TrackLocalStaticSample,
 	frameDuration time.Duration,
+	onError func(code, message string),
 ) {
+	captureFailed := func() {
+		if ctx.Err() == nil && onError != nil {
+			onError("capture_failed", "Connected, but your computer couldn't start screen sharing yet. Check the BeamDesk setup page on your computer (FFmpeg / Screen Recording permission).")
+		}
+	}
 	if src == nil {
+		captureFailed()
 		return
 	}
 	ch, err := src.Start(ctx)
 	if err != nil {
 		log.Printf("video source start error: %v", err)
+		captureFailed()
 		return
 	}
 
@@ -200,6 +209,9 @@ func streamVideo(
 			return
 		case nal, ok := <-ch:
 			if !ok {
+				if frames == 0 {
+					captureFailed()
+				}
 				return
 			}
 			if len(nal) == 0 {

@@ -25,17 +25,42 @@ type Service struct {
 }
 
 func NewService() (*Service, error) {
-	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
-	if err != nil {
-		return nil, fmt.Errorf("generate pin: %w", err)
+	s := &Service{tokens: make(map[string]struct{})}
+	if _, err := s.ResetPIN(); err != nil {
+		return nil, err
 	}
-	return &Service{
-		pin:    fmt.Sprintf("%06d", n.Int64()),
-		tokens: make(map[string]struct{}),
-	}, nil
+	return s, nil
 }
 
+// ResetPIN clears the lockout without disconnecting already paired devices.
+func (s *Service) ResetPIN() (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for {
+		n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
+		if err != nil {
+			return "", fmt.Errorf("generate pin: %w", err)
+		}
+		pin := fmt.Sprintf("%06d", n.Int64())
+		if pin != s.pin {
+			s.pin = pin
+			s.failures = 0
+			return pin, nil
+		}
+	}
+}
+
+func (s *Service) RemainingAttempts() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return maxFailedAttempts - s.failures
+}
+
+func (s *Service) IsLockedOut() bool { return s.RemainingAttempts() == 0 }
+
 func (s *Service) PIN() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.pin
 }
 

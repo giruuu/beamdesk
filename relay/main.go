@@ -42,7 +42,7 @@ type relayOptions struct {
 type relayServer struct {
 	mu       sync.Mutex
 	rooms    map[string][]*peer
-	upgrader websocket.Upgrader
+	upgrader websocket.Upgrader // Gorilla defaults to same-host Origin checks.
 	opts     relayOptions
 }
 
@@ -50,11 +50,6 @@ func newRelayServer(opts relayOptions) *relayServer {
 	return &relayServer{
 		rooms: make(map[string][]*peer),
 		opts:  opts,
-		upgrader: websocket.Upgrader{
-			CheckOrigin: func(r *http.Request) bool {
-				return true
-			},
-		},
 	}
 }
 
@@ -107,8 +102,9 @@ func (s *relayServer) handleWS(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	roomPeers := s.rooms[roomID]
 	if len(roomPeers) == 0 && s.opts.Secret != "" {
-		got := r.URL.Query().Get("secret")
-		if subtle.ConstantTimeCompare([]byte(got), []byte(s.opts.Secret)) != 1 {
+		secret := []byte(s.opts.Secret)
+		if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Relay-Secret")), secret) != 1 &&
+			subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("secret")), secret) != 1 {
 			s.mu.Unlock()
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -178,28 +174,33 @@ func (s *relayServer) removePeer(roomID string, target *peer) {
 	}
 }
 
+func parseFlags(f *flag.FlagSet, args []string) (string, relayOptions, error) {
+	var opts relayOptions
+	port := f.String("port", os.Getenv("PORT"), "Listen port (default 8080)")
+	f.StringVar(&opts.Secret, "secret", strings.TrimSpace(os.Getenv("RELAY_SECRET")), "Room creation secret")
+	f.StringVar(&opts.WebDir, "web-dir", strings.TrimSpace(os.Getenv("WEB_DIR")), "Optional directory to serve static PWA files")
+	f.StringVar(&opts.STUNURL, "stun", strings.TrimSpace(os.Getenv("STUN_URL")), "STUN server URL")
+	f.StringVar(&opts.TURNURL, "turn", strings.TrimSpace(os.Getenv("TURN_URL")), "TURN server URL")
+	f.StringVar(&opts.TURNUsr, "turn-user", strings.TrimSpace(os.Getenv("TURN_USER")), "TURN username")
+	f.StringVar(&opts.TURNPwd, "turn-pass", strings.TrimSpace(os.Getenv("TURN_PASS")), "TURN password")
+	// Keep environment credentials out of --help.
+	f.Lookup("secret").DefValue = ""
+	f.Lookup("turn-pass").DefValue = ""
+	if err := f.Parse(args); err != nil {
+		return "", opts, err
+	}
+	addr := strings.TrimPrefix(strings.TrimSpace(*port), ":")
+	if addr == "" {
+		addr = "8080"
+	}
+	return ":" + addr, opts, nil
+}
+
 func main() {
-	webDirFlag := flag.String("web-dir", os.Getenv("WEB_DIR"), "Optional directory to serve static PWA files")
-	flag.Parse()
-
-	addr := ":8080"
-	if port := strings.TrimSpace(os.Getenv("PORT")); port != "" {
-		if strings.HasPrefix(port, ":") {
-			addr = port
-		} else {
-			addr = ":" + port
-		}
+	addr, opts, err := parseFlags(flag.CommandLine, os.Args[1:])
+	if err != nil {
+		log.Fatal(err)
 	}
-
-	opts := relayOptions{
-		Secret:  strings.TrimSpace(os.Getenv("RELAY_SECRET")),
-		WebDir:  strings.TrimSpace(*webDirFlag),
-		STUNURL: strings.TrimSpace(os.Getenv("STUN_URL")),
-		TURNURL: strings.TrimSpace(os.Getenv("TURN_URL")),
-		TURNUsr: strings.TrimSpace(os.Getenv("TURN_USER")),
-		TURNPwd: strings.TrimSpace(os.Getenv("TURN_PASS")),
-	}
-
 	log.Printf("beamdesk relay listening on %s", addr)
 	if err := http.ListenAndServe(addr, newRelayHandlerWithOptions(opts)); err != nil {
 		log.Fatal(err)

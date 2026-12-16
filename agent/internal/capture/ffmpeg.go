@@ -9,19 +9,26 @@ import (
 	"runtime"
 	"strconv"
 	"time"
+
+	"github.com/giruuu/beamdesk/agent/internal/preflight"
 )
 
 // FFmpegSource captures the screen using ffmpeg and streams H.264 NAL units.
 type FFmpegSource struct {
-	fps int
+	fps  int
+	path string
 }
 
 // NewFFmpegSource creates an FFmpegSource configured for the given frame rate.
 func NewFFmpegSource(fps int) *FFmpegSource {
+	return NewFFmpegSourceWithPath(fps, "")
+}
+
+func NewFFmpegSourceWithPath(fps int, ffmpegPath string) *FFmpegSource {
 	if fps <= 0 {
 		fps = 60
 	}
-	return &FFmpegSource{fps: fps}
+	return &FFmpegSource{fps: fps, path: ffmpegPath}
 }
 
 func ffmpegArgs(goos string, fps int) ([]string, error) {
@@ -78,12 +85,19 @@ func ffmpegArgs(goos string, fps int) ([]string, error) {
 // Start spawns ffmpeg and returns a channel emitting complete H.264 NAL units
 // (without Annex-B start codes) until ctx is cancelled or ffmpeg exits.
 func (s *FFmpegSource) Start(ctx context.Context) (<-chan []byte, error) {
+	path := s.path
+	if path == "" {
+		path = preflight.FindFFmpeg()
+	}
+	if path == "" {
+		return nil, fmt.Errorf("FFmpeg was not found. %s", preflight.InstallHint)
+	}
 	args, err := ffmpegArgs(runtime.GOOS, s.fps)
 	if err != nil {
 		return nil, err
 	}
 
-	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
+	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Stderr = os.Stderr
 	cmd.WaitDelay = 500 * time.Millisecond
 	stdout, err := cmd.StdoutPipe()

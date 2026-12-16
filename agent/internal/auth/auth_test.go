@@ -45,3 +45,27 @@ func TestLockoutAfterFiveFailedAttempts(t *testing.T) {
 		t.Fatalf("after 5 failures: got %v, want ErrLockedOut", err)
 	}
 }
+
+func TestResetPIN(t *testing.T) {
+	s, err := NewService()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := s.PIN()
+	for i := 5; i > 0; i-- {
+		if s.RemainingAttempts() != i || s.IsLockedOut() {
+			t.Fatal("incorrect remaining attempts")
+		}
+		s.ExchangePIN("wrong")
+	}
+	if !s.IsLockedOut() || s.RemainingAttempts() != 0 {
+		t.Fatal("expected lockout")
+	}
+	pin, err := s.ResetPIN()
+	if err != nil || pin == old || len(pin) != 6 || pin != s.PIN() || s.IsLockedOut() || s.RemainingAttempts() != 5 {
+		t.Fatal("failed to reset PIN", err)
+	}
+	if _, err := s.ExchangePIN(pin); err != nil {
+		t.Fatal(err)
+	}
+}
