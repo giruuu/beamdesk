@@ -624,7 +624,8 @@ export async function initHostDashboard(): Promise<void> {
       warnBox.appendChild(desc);
 
       const hintText =
-        status.preflight.installHint || 'Install FFmpeg and ensure `ffmpeg` is available on PATH.';
+        status.preflight.installHint ||
+        'Install FFmpeg (run Install-FFmpeg.bat on Windows or brew install ffmpeg on Mac) and click Check Again.';
       const hintLabel = el('div', 'host-hint-label', hintText);
       warnBox.appendChild(hintLabel);
 
@@ -1034,7 +1035,7 @@ export async function initHostDashboard(): Promise<void> {
         'p',
         'host-step-desc',
         topNotice?.text ??
-          'Loading preflight checks, network interfaces, and pairing QR code from your computer.',
+          'Loading setup checklist, Wi-Fi addresses, and pairing QR code from your computer.',
       );
       const retryBtn = el('button', 'host-btn primary', 'Retry Connection');
       retryBtn.type = 'button';
@@ -1223,7 +1224,7 @@ export async function initHostDashboard(): Promise<void> {
       el(
         'span',
         'host-field-help',
-        'Standard home Wi-Fi works best with HTTPS off unless needed. Turning this on generates a self-signed certificate that shows a browser warning on your phone (WebRTC video & input are always encrypted). Requires restart.',
+        'Standard home Wi-Fi works best with HTTPS off unless needed. Turning this on generates a self-signed certificate that shows a browser warning on your phone (screen video & controls are always encrypted). Requires restart.',
       ),
     );
     tlsRow.append(tlsCheckbox, tlsCopy);
@@ -1240,7 +1241,7 @@ export async function initHostDashboard(): Promise<void> {
     const advIntro = el(
       'p',
       'host-field-help',
-      'Optional: connect when your phone and computer are on different networks using a BeamDesk signaling relay and STUN/TURN servers.',
+      'Optional: connect when your phone and computer are on different networks (outside your home Wi-Fi) using a BeamDesk relay server.',
     );
     advBody.appendChild(advIntro);
 

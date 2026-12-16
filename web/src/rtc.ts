@@ -85,7 +85,7 @@ export function formatPairHttpError(status: number, body: PairErrorPayload = {})
   if (body.error && body.error.trim().length > 0) {
     return body.error.trim();
   }
-  return `Pairing failed (${status})`;
+  return 'Could not connect to your computer. Check the 6-digit PIN and try again.';
 }
 
 export function formatSignalingError(code?: string, rawError?: string): string {
@@ -108,9 +108,9 @@ export function formatSignalingError(code?: string, rawError?: string): string {
     return trimmed;
   }
   if (code) {
-    return `Signaling error (${code})`;
+    return `Could not connect to your computer (${code}). Try reconnecting.`;
   }
-  return 'Signaling error';
+  return 'Could not connect to your computer. Check your Wi-Fi and try reconnecting.';
 }
 
 export async function fetchIceServers(baseUrl = ''): Promise<RTCIceServer[]> {
@@ -165,7 +165,7 @@ export async function pairWithPin(pin: string, baseUrl = ''): Promise<string> {
 
   const data = (await res.json()) as { token?: string };
   if (!data.token) {
-    throw new PairApiError('Server did not return a session token', {
+    throw new PairApiError('Could not start a session with your computer. Try connecting again.', {
       code: 'missing_token',
     });
   }
@@ -250,7 +250,7 @@ export class BeamDeskClient {
           break;
         case 'failed':
           this.emitError(
-            'WebRTC video connection failed. Check that your phone and computer are on the same Wi-Fi network without Guest Wi-Fi isolation or VPN interference.',
+            'Could not start the screen stream. Check that your phone and computer are on the same Wi-Fi network without Guest Wi-Fi isolation or VPN interference.',
             'webrtc_failed',
           );
           break;
@@ -289,7 +289,7 @@ export class BeamDeskClient {
         });
       } catch (err) {
         this.emitError(
-          err instanceof Error ? err.message : 'Failed to create WebRTC offer',
+          err instanceof Error ? err.message : 'Could not start the screen stream. Try reconnecting.',
           'offer_failed',
         );
       }
@@ -301,7 +301,9 @@ export class BeamDeskClient {
         await this.handleSignal(msg);
       } catch (err) {
         this.emitError(
-          err instanceof Error ? err.message : 'Invalid signaling message',
+          err instanceof Error
+            ? err.message
+            : 'Received an unexpected response from your computer. Try reconnecting.',
           'invalid_signal',
         );
       }
@@ -310,7 +312,7 @@ export class BeamDeskClient {
     ws.onerror = () => {
       if (!this.hasError) {
         this.emitError(
-          'Signaling connection to your computer failed. Verify BeamDesk is running and your phone is on the same Wi-Fi network.',
+          'Lost connection to your computer. Make sure BeamDesk is running and your phone is on the same Wi-Fi network, then try reconnecting.',
           'ws_error',
         );
       }

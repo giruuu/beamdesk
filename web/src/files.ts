@@ -48,7 +48,9 @@ export class FileTransferClient {
 
   requestList(): void {
     if (!this.dc || this.dc.readyState !== 'open') {
-      this.callbacks.onError?.('File channel not connected');
+      this.callbacks.onError?.(
+        'File sharing isn’t ready yet. Wait until the green Connected dot appears, then try again.',
+      );
       return;
     }
     this.dc.send(JSON.stringify({ type: 'list_files' }));
@@ -56,7 +58,9 @@ export class FileTransferClient {
 
   requestDownload(name: string): void {
     if (!this.dc || this.dc.readyState !== 'open') {
-      this.callbacks.onError?.('File channel not connected');
+      this.callbacks.onError?.(
+        'File sharing isn’t ready yet. Wait until the green Connected dot appears, then try again.',
+      );
       return;
     }
     this.dc.send(JSON.stringify({ type: 'get_file', name }));
@@ -65,7 +69,9 @@ export class FileTransferClient {
   async uploadFile(file: File): Promise<void> {
     const dc = this.dc;
     if (!dc || dc.readyState !== 'open') {
-      throw new Error('File channel not connected');
+      throw new Error(
+        'File sharing isn’t ready yet. Wait until the green Connected dot appears, then try again.',
+      );
     }
 
     dc.send(JSON.stringify({ type: 'file_start', name: file.name, size: file.size }));
@@ -93,11 +99,13 @@ export class FileTransferClient {
         this.callbacks.onFileList?.(msg.files ?? []);
         break;
       case 'file_ack':
-        this.callbacks.onComplete?.(`Sent ${msg.name ?? 'file'} to desktop`);
+        this.callbacks.onComplete?.(`Sent ${msg.name ?? 'file'} to your computer’s Shared Files Folder.`);
         this.requestList();
         break;
       case 'file_error':
-        this.callbacks.onError?.(msg.error ?? 'File transfer failed');
+        this.callbacks.onError?.(
+          msg.error ?? 'File transfer failed. Make sure your computer is still connected and try again.',
+        );
         break;
       case 'dl_start':
         this.dlName = msg.name ?? 'download';

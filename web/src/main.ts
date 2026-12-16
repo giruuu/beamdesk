@@ -163,7 +163,8 @@ function initMobileClient(): void {
       const emptyEl = document.createElement('div');
       emptyEl.style.color = 'var(--muted)';
       emptyEl.style.fontSize = '0.8rem';
-      emptyEl.textContent = 'No files in shared folder.';
+      emptyEl.textContent =
+        'No files in your computer’s Shared Files Folder yet (~/Downloads/BeamDesk by default). Tap "Send to Desktop" above to upload from your phone.';
       fileListEl.appendChild(emptyEl);
       return;
     }
@@ -210,8 +211,8 @@ function initMobileClient(): void {
         hideStageErrorOverlay();
       } else if (state === 'error') {
         statusDot.classList.add('error');
-        statusText.textContent = detail ?? 'Error';
-        statsText.textContent = code === 'capture_failed' ? 'Capture Error' : 'Error';
+        statusText.textContent = detail ?? 'Connection Issue';
+        statsText.textContent = code === 'capture_failed' ? 'Capture Issue' : 'Connection Issue';
         showStageErrorOverlay(detail, code);
       } else {
         statusText.textContent = 'Disconnected';
@@ -352,6 +353,10 @@ function initMobileClient(): void {
     gestures.setMode(next);
     modeLabel.textContent = next === 'trackpad' ? 'Trackpad' : 'Touch';
     modePillBtn.textContent = next === 'trackpad' ? 'TP' : 'Touch';
+    modePillBtn.title =
+      next === 'trackpad'
+        ? 'Trackpad Mode — slide to move cursor (tap to switch to Touch)'
+        : 'Touch Mode — tap directly on screen (tap to switch to Trackpad)';
     modePillBtn.classList.toggle('active', next === 'touch');
     controlsSheet.classList.add('hidden');
   }
@@ -406,7 +411,8 @@ function initMobileClient(): void {
       try {
         await fileTransfer.uploadFile(f);
       } catch (err) {
-        fileStatus.textContent = err instanceof Error ? err.message : 'Upload failed';
+        fileStatus.textContent =
+          err instanceof Error ? err.message : 'Could not send file. Please try again.';
       }
     }
   });
