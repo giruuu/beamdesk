@@ -1,8 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"net/http"
 
@@ -47,8 +49,7 @@ func NewHandlerWithHost(authSvc *auth.Service, wsHandler http.Handler, staticFS 
 
 	mux.HandleFunc("POST /api/pair", func(w http.ResponseWriter, r *http.Request) {
 		var req pairRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeJSON(w, http.StatusBadRequest, errorResponse{Error: "invalid request body"})
+		if !readObject(w, r, &req) {
 			return
 		}
 
@@ -76,4 +77,19 @@ func NewHandlerWithHost(authSvc *auth.Service, wsHandler http.Handler, staticFS 
 	}
 
 	return mux
+}
+
+func readObject(w http.ResponseWriter, r *http.Request, dest any) bool {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		writeJSON(w, http.StatusRequestEntityTooLarge, errorResponse{"request body too large"})
+		return false
+	}
+	data = bytes.TrimSpace(data)
+	if err != nil || len(data) == 0 || data[0] != '{' || json.Unmarshal(data, dest) != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{"invalid request body"})
+		return false
+	}
+	return true
 }

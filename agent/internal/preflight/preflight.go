@@ -35,6 +35,22 @@ func FindFFmpeg() string {
 	return findFFmpeg(os.Getenv("BEAMDESK_FFMPEG"), exe, platformPaths())
 }
 
+// ResolveFFmpeg accepts an explicit executable or a PATH command. Ignore
+// relative search results, even if the process permits current-directory lookup.
+func ResolveFFmpeg(candidate string) string {
+	path, err := exec.LookPath(candidate)
+	if err != nil || !filepath.IsAbs(path) {
+		return ""
+	}
+	if runtime.GOOS == "windows" && !strings.EqualFold(filepath.Ext(path), ".exe") {
+		return ""
+	}
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	return path
+}
+
 func findFFmpeg(override, executable string, extra []string) string {
 	candidates := []string{override}
 	if executable != "" {
@@ -45,7 +61,7 @@ func findFFmpeg(override, executable string, extra []string) string {
 		if candidate == "" {
 			continue
 		}
-		if path, err := exec.LookPath(candidate); err == nil {
+		if path := ResolveFFmpeg(candidate); path != "" {
 			return path
 		}
 	}

@@ -1,15 +1,16 @@
 package server
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
+	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -20,43 +21,56 @@ import (
 	"github.com/skip2/go-qrcode"
 )
 
-func localName(name string) bool {
-	return name == "127.0.0.1" || name == "::1" || strings.EqualFold(name, "localhost")
+func localHost(authority string) bool {
+	host := authority
+	if name, port, err := net.SplitHostPort(authority); err == nil {
+		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+			return false
+		}
+		host = name
+	} else if strings.HasPrefix(authority, "[") && strings.HasSuffix(authority, "]") {
+		host = authority[1 : len(authority)-1]
+	}
+	if strings.HasPrefix(authority, "[") {
+		ip, err := netip.ParseAddr(host)
+		return err == nil && ip.Is6() && ip.Zone() == "" && ip.IsLoopback()
+	}
+	return host == "127.0.0.1" || strings.EqualFold(host, "localhost")
+}
+
+func validHostHeaders(r *http.Request) bool {
+	remote, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		remote = r.RemoteAddr
+	}
+	if !net.ParseIP(remote).IsLoopback() || !localHost(r.Host) {
+		return false
+	}
+	if origins := r.Header.Values("Origin"); len(origins) != 0 {
+		scheme := "http://"
+		if r.TLS != nil {
+			scheme = "https://"
+		}
+		if len(origins) != 1 || !strings.EqualFold(origins[0], scheme+r.Host) {
+			return false
+		}
+	}
+	// Direct navigations (including the startup URL) have site "none".
+	sites := r.Header.Values("Sec-Fetch-Site")
+	return len(sites) == 0 || len(sites) == 1 && (sites[0] == "same-origin" ||
+		(sites[0] == "none" && (r.Method == http.MethodGet || r.Method == http.MethodHead)))
 }
 
 func hostGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		remote, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil {
-			remote = r.RemoteAddr
-		}
-		host, _, err := net.SplitHostPort(r.Host)
-		if err != nil {
-			host = r.Host
-			if host == "[::1]" {
-				host = "::1"
-			}
-		}
-		if !net.ParseIP(remote).IsLoopback() || !localName(host) {
+		if !validHostHeaders(r) {
 			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
 		}
-		origins := r.Header.Values("Origin")
-		if len(origins) > 0 {
-			u, err := url.Parse(origins[0])
-			if len(origins) != 1 || err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || !localName(u.Hostname()) {
-				http.Error(w, "Forbidden", http.StatusForbidden)
-				return
-			}
-		}
 		if r.Method == http.MethodPost {
-			site := r.Header.Get("Sec-Fetch-Site")
-			if site == "cross-site" || (site != "" && site != "same-origin" && len(origins) == 0) {
-				http.Error(w, "Forbidden", http.StatusForbidden)
-				return
-			}
-			if !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
+			mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+			if len(r.Header.Values("Content-Type")) != 1 || err != nil || mediaType != "application/json" {
 				http.Error(w, "Expected application/json", http.StatusUnsupportedMediaType)
 				return
 			}
@@ -279,6 +293,9 @@ func registerHost(mux *http.ServeMux, h *Host, svc *auth.Service, staticFS fs.FS
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "preflight": preflight.Check()})
 	})
 	api.HandleFunc("POST /api/host/reset-pin", func(w http.ResponseWriter, r *http.Request) {
+		if r.Body != http.NoBody && !readObject(w, r, &struct{}{}) {
+			return
+		}
 		if _, err := svc.ResetPIN(); err != nil {
 			writeJSON(w, http.StatusInternalServerError, errorResponse{"could not generate a PIN"})
 			return
@@ -292,7 +309,12 @@ func registerHost(mux *http.ServeMux, h *Host, svc *auth.Service, staticFS fs.FS
 		if target == "" {
 			target = s.PairURL
 		}
-		if ips, provided := r.URL.Query()["ip"]; provided {
+		query, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, errorResponse{"invalid query"})
+			return
+		}
+		if ips, provided := query["ip"]; provided {
 			target = ""
 			for _, c := range s.CandidateIPs {
 				if len(ips) == 1 && c.IP == ips[0] {
@@ -313,14 +335,4 @@ func registerHost(mux *http.ServeMux, h *Host, svc *auth.Service, staticFS fs.FS
 		w.Header().Set("Content-Type", "image/png")
 		w.Write(data)
 	})
-}
-
-func readObject(w http.ResponseWriter, r *http.Request, dest any) bool {
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
-	data = bytes.TrimSpace(data)
-	if err != nil || len(data) == 0 || data[0] != '{' || json.Unmarshal(data, dest) != nil {
-		writeJSON(w, http.StatusBadRequest, errorResponse{"invalid request body"})
-		return false
-	}
-	return true
 }

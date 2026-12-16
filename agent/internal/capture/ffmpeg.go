@@ -88,6 +88,8 @@ func (s *FFmpegSource) Start(ctx context.Context) (<-chan []byte, error) {
 	path := s.path
 	if path == "" {
 		path = preflight.FindFFmpeg()
+	} else {
+		path = preflight.ResolveFFmpeg(path)
 	}
 	if path == "" {
 		return nil, fmt.Errorf("FFmpeg was not found. %s", preflight.InstallHint)

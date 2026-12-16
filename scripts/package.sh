@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset CDPATH
 cd "$(dirname "$0")/.."
 
 # Example on macOS with Xcode Command Line Tools:
@@ -41,14 +42,15 @@ package_mac() {
     # Match clang's compile and link architecture to Go, including on Intel <-> ARM builds.
     (cd agent && GOOS=darwin GOARCH="$goarch" CGO_ENABLED=1 \
         CGO_CFLAGS="-arch $clangarch" CGO_LDFLAGS="-arch $clangarch" \
-        go build -ldflags "-s -w" -o "$contents/MacOS/beamdesk-bin" ./cmd/beamdesk)
+        go build -trimpath -ldflags "-s -w" -o "$contents/MacOS/beamdesk-bin" ./cmd/beamdesk)
     cp packaging/macos/Info.plist "$contents/"
     install -m 755 packaging/macos/beamdesk "$contents/MacOS/beamdesk"
     install -m 755 packaging/macos/beamdesk "$contents/MacOS/beamdesk.command"
     install -m 755 "packaging/macos/Start BeamDesk.command" "$dir/"
     cp packaging/macos/FIRST-TIME-MAC.txt "$dir/"
     if command -v ditto >/dev/null; then
-        ditto -c -k --sequesterRsrc --keepParent "$dir" "$stage/$name.zip"
+        # Release files need executable modes, without build-machine metadata.
+        ditto -c -k --norsrc --noextattr --noacl --keepParent "$dir" "$stage/$name.zip"
     else
         (cd "$stage" && zip -qry "$name.zip" "$name")
     fi
@@ -58,7 +60,7 @@ package_windows() {
     local dir="$stage/windows"
     mkdir -p "$dir"
     (cd agent && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
-        go build -ldflags "-s -w" -o "$dir/beamdesk.exe" ./cmd/beamdesk)
+        go build -trimpath -ldflags "-s -w" -o "$dir/beamdesk.exe" ./cmd/beamdesk)
     # Ship CRLF batch files even from Unix checkouts.
     for file in packaging/windows/*.bat packaging/windows/*.txt; do
         awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }' "$file" > "$dir/${file##*/}"
@@ -73,7 +75,7 @@ package_relay() {
     fi
     mkdir -p "$dir"
     (cd relay && GOOS=linux GOARCH="$goarch" CGO_ENABLED=0 \
-        go build -ldflags "-s -w" -o "$dir/beamdesk-relay" .)
+        go build -trimpath -ldflags "-s -w" -o "$dir/beamdesk-relay" .)
     cat > "$dir/README-RELAY.txt" <<'README'
 BeamDesk signaling relay for Linux
 

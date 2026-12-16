@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -52,6 +53,9 @@ func Defaults() Config {
 
 func Read(path string) (Config, error) {
 	c := Defaults()
+	if err := checkConfigPath(path); err != nil {
+		return c, err
+	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return c, nil
@@ -76,6 +80,8 @@ func (c *Config) BindFlags(f *flag.FlagSet) {
 	f.StringVar(&c.TURNURL, "turn", c.TURNURL, "TURN server URL")
 	f.StringVar(&c.TURNUser, "turn-user", c.TURNUser, "TURN username")
 	f.StringVar(&c.TURNPass, "turn-pass", c.TURNPass, "TURN password")
+	f.Lookup("relay-secret").DefValue = ""
+	f.Lookup("turn-pass").DefValue = ""
 }
 
 // ApplyOverrides reuses the flag parsers for the corresponding environment variables.
@@ -115,13 +121,24 @@ func (c *Config) Validate() error {
 			return errors.New("enter an HTTP or WebSocket relay base URL without credentials, query or fragment")
 		}
 	}
-	if len(c.ShareDir) >= 2 && c.ShareDir[1] == ':' && filepath.VolumeName(c.ShareDir) == "" {
+	if len(c.ShareDir) >= 2 && c.ShareDir[1] == ':' && (filepath.VolumeName(c.ShareDir) == "" || !filepath.IsAbs(c.ShareDir)) {
 		return errors.New("invalid drive path")
 	}
 	if strings.TrimSpace(c.ShareDir) == "" {
 		return errors.New("shareDir cannot be empty")
 	}
-	dir, err := filepath.Abs(c.ShareDir)
+	share := c.ShareDir
+	if share == "~" || strings.HasPrefix(filepath.ToSlash(share), "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		share = filepath.Join(home, share[1:])
+	}
+	if strings.HasPrefix(filepath.ToSlash(share), "//") || strings.HasPrefix(share, `\`) {
+		return errors.New("choose a local shared folder")
+	}
+	dir, err := filepath.Abs(share)
 	if err != nil {
 		return err
 	}
@@ -131,12 +148,17 @@ func (c *Config) Validate() error {
 		resolved, err := filepath.EvalSymlinks(ancestor)
 		if err == nil {
 			rest, _ := filepath.Rel(ancestor, dir)
-			if protectedDir(filepath.Join(resolved, rest)) {
-				return errors.New("choose a shared folder outside system directories")
+			target := filepath.Join(resolved, rest)
+			if protectedDir(target) || isHome(target) {
+				return errors.New("choose a shared subfolder outside system directories")
 			}
 			break
 		}
 		if !errors.Is(err, os.ErrNotExist) || filepath.Dir(ancestor) == ancestor {
+			return err
+		}
+		// A dangling symlink is an existing entry, not a missing directory.
+		if _, statErr := os.Lstat(ancestor); !errors.Is(statErr, os.ErrNotExist) {
 			return err
 		}
 		ancestor = filepath.Dir(ancestor)
@@ -145,8 +167,31 @@ func (c *Config) Validate() error {
 	return nil
 }
 
+func isHome(dir string) bool {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false
+	}
+	if filepath.Clean(home) == dir {
+		return true
+	}
+	a, err := os.Stat(home)
+	if err != nil {
+		return false
+	}
+	b, err := os.Stat(dir)
+	return err == nil && os.SameFile(a, b)
+}
+
 func protectedDir(dir string) bool {
 	path := strings.ToLower(filepath.ToSlash(strings.TrimPrefix(dir, filepath.VolumeName(dir))))
+	if runtime.GOOS == "windows" {
+		for _, part := range strings.Split(path, "/") {
+			if strings.TrimRight(part, ". ") != part || strings.Contains(part, ":") {
+				return true
+			}
+		}
+	}
 	switch path {
 	case "", "/", "/var", "/private", "/private/var", "/users", "/home", "/library", "/applications", "/opt", "/tmp", "/private/tmp":
 		return true
@@ -159,9 +204,38 @@ func protectedDir(dir string) bool {
 	return false
 }
 
+// Never chmod a user-supplied parent directory. Reject shared write access
+// instead, and require a plain directory and regular configuration file.
+func checkConfigPath(path string) error {
+	dir, err := os.Lstat(filepath.Dir(path))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !dir.IsDir() || (runtime.GOOS != "windows" && dir.Mode().Perm()&0022 != 0) {
+		return errors.New("use a configuration directory without symlinks or shared write access")
+	}
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("configuration must be a regular file")
+	}
+	return nil
+}
+
 func (c Config) Save(path string) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	if err := checkConfigPath(path); err != nil {
 		return err
 	}
 	f, err := os.CreateTemp(dir, ".config-*")

@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+unset CDPATH
 dir=$(cd "$(dirname "$0")" && pwd)
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 

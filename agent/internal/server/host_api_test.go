@@ -71,8 +71,16 @@ func TestHostGuard(t *testing.T) {
 			{"127.0.0.1", "localhost", "null", 403},
 			{"127.0.0.1", "localhost", "https://localhost@other.example", 403},
 			{"127.0.0.1:9000", "127.0.0.1:8444", "http://127.0.0.1:8444", 200},
-			{"[::1]:1010", "[::1]:8444", "https://[::1]:8444", 200},
+			{"[::1]:1010", "[::1]:8444", "http://[::1]:8444", 200},
 			{"::1", "localhost", "", 200},
+			{"[::ffff:127.0.0.1]:9000", "[::ffff:127.0.0.1]:8444", "http://[::ffff:127.0.0.1]:8444", 200},
+			{"[::ffff:192.168.1.2]:9000", "[::1]", "", 403},
+			{"::1", "[::ffff:192.168.1.2]", "", 403},
+			{"::1", "[::1]", "", 200},
+			{"::1", "localhost:bad", "", 403},
+			{"::1", "localhost:65536", "", 403},
+			{"::1", "[localhost]", "", 403},
+			{"::1", "localhost", "http://localhost/path", 403},
 		} {
 			r := httptest.NewRequest("GET", path, nil)
 			r.RemoteAddr, r.Host = tc.addr, tc.host
@@ -96,6 +104,13 @@ func TestHostGuard(t *testing.T) {
 		want               int
 	}{
 		{"text/plain", "", "", 415},
+		{"application/jsonp", "", "", 415},
+		{"application/json; broken", "", "", 415},
+		{"application/json", "same-site", "http://localhost:8444", 403},
+		{"application/json", "none", "http://localhost:8444", 403},
+		{"application/json", "same-origin", "https://localhost:8444", 403},
+		{"application/json", "same-origin", "http://localhost:8443", 403},
+		{"application/json", "same-origin", "http://127.0.0.1:8444", 403},
 		{"application/x-www-form-urlencoded", "", "", 415},
 		{"application/json", "cross-site", "", 403},
 		{"application/json", "same-origin", "http://elsewhere.test", 403},
@@ -103,9 +118,11 @@ func TestHostGuard(t *testing.T) {
 	} {
 		r := httptest.NewRequest("POST", "/api/host/reset-pin", nil)
 		r.RemoteAddr = "127.0.0.1"
-		r.Host = "localhost"
+		r.Host = "localhost:8444"
 		r.Header.Set("Content-Type", tc.mime)
-		r.Header.Set("Sec-Fetch-Site", tc.site)
+		if tc.site != "" {
+			r.Header.Set("Sec-Fetch-Site", tc.site)
+		}
 		if tc.origin != "" {
 			r.Header.Set("Origin", tc.origin)
 		}
@@ -205,7 +222,7 @@ func TestResetAndQR(t *testing.T) {
 			t.Fatal("invalid QR", err)
 		}
 	}
-	for _, query := range []string{"?ip=", "?ip=127.0.0.1", "?ip=192.168.1.3&ip=invalid"} {
+	for _, query := range []string{"?ip=", "?ip=%zz", "?ip=127.0.0.1", "?ip=192.168.1.3&ip=invalid"} {
 		if w = request(handler, "/api/host/qr.png"+query, ""); w.Code != 400 {
 			t.Fatal("invalid QR address accepted")
 		}
@@ -242,5 +259,48 @@ func TestPartialSaveKeepsRuntimeOverridesOffDisk(t *testing.T) {
 	}
 	if got, _ := h.Current(); got != live {
 		t.Fatal("lost live overrides")
+	}
+}
+
+func TestHostHeaderMultiplicityAndTLS(t *testing.T) {
+	handler, _, _ := testHost(t)
+	for _, duplicate := range []string{"", "Origin", "Content-Type", "Sec-Fetch-Site"} {
+		r := httptest.NewRequest("POST", "https://localhost:8444/api/host/reset-pin", strings.NewReader("{}"))
+		r.RemoteAddr = "[::1]:1234"
+		r.Header.Set("Origin", "https://localhost:8444")
+		r.Header.Set("Content-Type", "Application/JSON; charset=utf-8")
+		r.Header.Set("Sec-Fetch-Site", "same-origin")
+		want := 200
+		if duplicate != "" {
+			r.Header.Add(duplicate, r.Header.Get(duplicate))
+			want = 403
+			if duplicate == "Content-Type" {
+				want = 415
+			}
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Errorf("duplicate %q: got %d, want %d", duplicate, w.Code, want)
+		}
+	}
+}
+
+func TestHostConfigNeverEchoesSecrets(t *testing.T) {
+	handler, _, _ := testHost(t)
+	for body, want := range map[string]int{
+		`{"relaySecret":"new-relay","turnPass":"new-turn"}`:              200,
+		`{"relaySecret":"new-relay","turnPass":"new-turn","fps":0}`:      400,
+		`{"relaySecret":"new-relay","turnPass":"new-turn","port":"bad"}`: 400,
+	} {
+		w := request(handler, "/api/host/config", body)
+		if w.Code != want {
+			t.Errorf("got status %d, want %d", w.Code, want)
+		}
+		for _, secret := range []string{"new-relay", "new-turn", "secret-relay", "secret-turn"} {
+			if strings.Contains(w.Body.String(), secret) {
+				t.Fatal("config response exposed a credential")
+			}
+		}
 	}
 }

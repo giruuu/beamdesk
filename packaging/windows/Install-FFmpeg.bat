@@ -1,5 +1,5 @@
 @echo off
-setlocal
+setlocal DisableDelayedExpansion
 echo BeamDesk uses FFmpeg to share your screen.
 where winget >nul 2>&1
 if errorlevel 1 goto manual
