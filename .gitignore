@@ -5,9 +5,15 @@ Thumbs.db
 # Binaries & build outputs
 /agent/bin/
 /relay/bin/
+/dist/
+/release/
 *.exe
 *.out
 *.test
+*.zip
+*.tar.gz
+*.app/
+config.json
 
 # Node / Web
 node_modules/
