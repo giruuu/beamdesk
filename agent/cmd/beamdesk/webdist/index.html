@@ -1302,7 +1302,7 @@
         }
       }
     </style>
-    <script type="module" crossorigin src="/assets/index-B4Kj_Ojq.js"></script>
+    <script type="module" crossorigin src="/assets/index-DdhQ-or6.js"></script>
   </head>
   <body>
     <main id="host-screen" class="hidden"></main>
@@ -1310,7 +1310,7 @@
     <main id="pair-screen">
       <form id="pair-form" class="pair-card">
         <h1>BeamDesk</h1>
-        <p>Enter the 6-digit PIN shown on your desktop.</p>
+        <p>Enter the 6-digit PIN shown on your computer.</p>
         <input
           id="pin-input"
           type="tel"
@@ -1352,10 +1352,10 @@
           <span id="stats-text">Connecting</span>
         </div>
         <div class="hud-actions">
-          <button id="zoom-reset-btn" class="hud-btn hidden" type="button" title="Reset zoom">1.0x</button>
-          <button id="mode-pill-btn" class="hud-btn" type="button" title="Input Mode">TP</button>
-          <button id="keyboard-btn" class="hud-btn" type="button" title="Keyboard">⌨</button>
-          <button id="menu-btn" class="hud-btn" type="button" title="Controls">⋯</button>
+          <button id="zoom-reset-btn" class="hud-btn hidden" type="button" title="Reset zoom (tap to return to 1x)">1.0x</button>
+          <button id="mode-pill-btn" class="hud-btn" type="button" title="Switch between Trackpad (TP) and Touch mode">TP</button>
+          <button id="keyboard-btn" class="hud-btn" type="button" title="Show or hide keyboard and shortcut keys">⌨</button>
+          <button id="menu-btn" class="hud-btn" type="button" title="Open controls menu (Files, Rotate, Fullscreen, Help)">⋯</button>
         </div>
       </header>
 
@@ -1374,10 +1374,11 @@
       <div id="files-modal" class="gesture-help hidden" role="dialog" aria-label="File Transfer">
         <div class="gesture-card">
           <h2>File Transfer</h2>
+          <p style="margin:0;font-size:0.8rem;color:var(--muted);">Files are saved to your computer’s Shared Files Folder (<code>~/Downloads/BeamDesk</code> by default).</p>
           <input id="file-picker" type="file" multiple class="hidden" />
           <div style="display:flex;gap:8px;">
-            <button id="send-file-btn" class="hud-btn" style="flex:1;background:var(--accent);color:#fff;" type="button">Send to Desktop</button>
-            <button id="refresh-files-btn" class="hud-btn" type="button">Refresh</button>
+            <button id="send-file-btn" class="hud-btn" style="flex:1;background:var(--accent);color:#fff;" type="button" title="Pick files on your phone to send to your computer">Send to Desktop</button>
+            <button id="refresh-files-btn" class="hud-btn" type="button" title="Refresh the list of files in your computer’s Shared Files Folder">Refresh</button>
           </div>
           <div id="file-status" style="font-size:0.8rem;color:var(--muted);min-height:1.1em;"></div>
           <div id="file-list" class="file-list"></div>
@@ -1400,7 +1401,7 @@
 
       <div class="video-stage">
         <video id="remote-video" playsinline autoplay muted></video>
-        <div id="scroll-strip" class="scroll-strip" aria-label="Scroll strip">⇕</div>
+        <div id="scroll-strip" class="scroll-strip" aria-label="Scroll strip" title="Drag up or down to scroll">⇕</div>
 
         <div
           id="stage-error-overlay"
