@@ -132,3 +132,7 @@ For everyday use, change settings on the computer's setup page. BeamDesk saves t
 See [.env.example](.env.example) for environment variables, including `BEAMDESK_FFMPEG` for a custom FFmpeg path. The `--config`, `--no-open`, and `--web-dir` flags are command-line only for the desktop app. Neither the desktop app nor the relay loads a `.env` file automatically. Set variables in your shell or service environment.
 
 For more detail, see the [architecture guide](docs/architecture.md) and [setup UX audit](docs/ux-setup-audit.md).
+
+## License
+
+You can use, modify, and share BeamDesk for noncommercial purposes under the [BeamDesk Noncommercial License](LICENSE). Commercial use, including internal use by a for-profit business, requires prior written permission from the copyright holders.
