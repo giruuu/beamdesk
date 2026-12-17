@@ -92,6 +92,9 @@ export function formatSignalingError(code?: string, rawError?: string): string {
   const trimmed = rawError?.trim() ?? '';
 
   if (code === 'capture_failed') {
+    if (trimmed.includes('BeamDesk setup page') || trimmed.includes('Screen Recording')) {
+      return trimmed;
+    }
     const reason = trimmed ? ` (${trimmed})` : '';
     return `Screen capture could not start on your computer${reason}. Open the BeamDesk Setup page (/host) on your computer to check FFmpeg and Screen Recording permissions.`;
   }

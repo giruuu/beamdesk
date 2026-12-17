@@ -2,6 +2,7 @@ package rtc
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"net/url"
@@ -123,7 +124,12 @@ func runSingleRelayConn(ctx context.Context, wsURL string, cfg RelayConfig) erro
 				continue
 			}
 			if _, err := cfg.Auth.ExchangePIN(msg.PIN); err != nil {
-				_ = writeJSON(signalMessage{Type: "error", Error: err.Error()})
+				code, message := "invalid_pin", "That PIN didn't match. Check the 6-digit code shown on your computer."
+				if errors.Is(err, auth.ErrLockedOut) || cfg.Auth.IsLockedOut() {
+					code = "locked_out"
+					message = "Too many wrong PIN attempts. Click 'New PIN / Unlock' in BeamDesk on your computer (or restart BeamDesk) to try again."
+				}
+				_ = writeJSON(signalMessage{Type: "error", Code: code, Error: message})
 				continue
 			}
 			authenticated = true

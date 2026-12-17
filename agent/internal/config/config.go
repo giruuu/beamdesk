@@ -99,6 +99,9 @@ func (c *Config) ApplyOverrides(cli *flag.FlagSet) (portPinned bool, err error) 
 		value, ok := explicit[f.Name]
 		if !ok {
 			value, ok = os.LookupEnv(key)
+			if ok && f.Name == "share-dir" && strings.TrimSpace(value) == "" {
+				ok = false
+			}
 		}
 		if ok && f.Value.Set(value) != nil {
 			err = fmt.Errorf("invalid %s value", key)

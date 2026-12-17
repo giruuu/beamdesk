@@ -167,3 +167,15 @@ func TestSecretFlagDefaults(t *testing.T) {
 		}
 	}
 }
+
+func TestEmptyShareDirEnvIgnored(t *testing.T) {
+	t.Setenv("BEAMDESK_SHARE_DIR", "")
+	c := Defaults()
+	want := c.ShareDir
+	if _, err := c.ApplyOverrides(flag.NewFlagSet("empty", flag.ContinueOnError)); err != nil {
+		t.Fatalf("ApplyOverrides returned error: %v", err)
+	}
+	if c.ShareDir != want {
+		t.Fatalf("empty BEAMDESK_SHARE_DIR overwrote default: got %q, want %q", c.ShareDir, want)
+	}
+}

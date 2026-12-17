@@ -181,3 +181,43 @@ func TestCaptureFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestRelayAuthStructuredErrors(t *testing.T) {
+	svc, err := auth.NewService()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong := "000000"
+	if svc.PIN() == wrong {
+		wrong = "111111"
+	}
+
+	wsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := wsUpgrader.Upgrade(w, r, nil)
+		if err != nil {
+			t.Fatalf("upgrade: %v", err)
+		}
+		defer conn.Close()
+
+		for attempt := 1; attempt <= 5; attempt++ {
+			if err := conn.WriteJSON(signalMessage{Type: "auth", PIN: wrong}); err != nil {
+				t.Fatalf("write auth: %v", err)
+			}
+			var resp signalMessage
+			if err := conn.ReadJSON(&resp); err != nil {
+				t.Fatalf("read error: %v", err)
+			}
+			wantCode := "invalid_pin"
+			if attempt == 5 {
+				wantCode = "locked_out"
+			}
+			if resp.Type != "error" || resp.Code != wantCode {
+				t.Fatalf("attempt %d: got (%q, %q), want (error, %q)", attempt, resp.Type, resp.Code, wantCode)
+			}
+		}
+	}))
+	defer wsSrv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(wsSrv.URL, "http")
+	_ = runSingleRelayConn(context.Background(), wsURL, RelayConfig{Auth: svc, RoomID: "room"})
+}

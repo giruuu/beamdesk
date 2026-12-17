@@ -281,13 +281,32 @@ describe('buildHostConfigPatch', () => {
     expect('clearTurnPass' in patch).toBe(false);
   });
 
-  it('validates port, FPS, and non-empty shared directory', () => {
+  it('validates port, FPS, fractional numbers, and non-empty shared directory', () => {
     expect(() => buildHostConfigPatch(makeBaseForm({ port: '0' }))).toThrow(/Port/);
     expect(() => buildHostConfigPatch(makeBaseForm({ port: '70000' }))).toThrow(/Port/);
+    expect(() => buildHostConfigPatch(makeBaseForm({ port: '8443.5' }))).toThrow(/Port/);
     expect(() => buildHostConfigPatch(makeBaseForm({ fps: '0' }))).toThrow(/FPS/);
+    expect(() => buildHostConfigPatch(makeBaseForm({ fps: '60.5' }))).toThrow(/FPS/);
     expect(() => buildHostConfigPatch(makeBaseForm({ shareDir: '   ' }))).toThrow(
       /Shared Files Folder/,
     );
+  });
+
+  it('sends only changed fields when a baseline config is supplied', () => {
+    const baseline = {
+      ...makeBaseHostStatus().config,
+      port: 49604,
+      fps: 60,
+    };
+    const patch = buildHostConfigPatch(
+      makeBaseForm({
+        port: '49604',
+        fps: '30',
+      }),
+      baseline,
+    );
+    expect(patch).toEqual({ fps: 30 });
+    expect('port' in patch).toBe(false);
   });
 });
 
@@ -329,12 +348,16 @@ describe('network, pairing, and signaling error formatting', () => {
     expect(msg).toContain('New PIN / Unlock');
   });
 
-  it('formats capture_failed signaling errors into actionable desktop setup instructions', () => {
+  it('formats capture_failed signaling errors without duplicating complete host messages', () => {
     const msg = formatSignalingError('capture_failed', 'ffmpeg not found');
     expect(msg).toContain('Screen capture could not start');
     expect(msg).toContain('ffmpeg not found');
     expect(msg).toContain('FFmpeg');
     expect(msg).toContain('Screen Recording');
+
+    const serverComplete =
+      "Connected, but your computer couldn't start screen sharing yet. Check the BeamDesk setup page on your computer (FFmpeg / Screen Recording permission).";
+    expect(formatSignalingError('capture_failed', serverComplete)).toBe(serverComplete);
   });
 
   it('pairWithPin throws structured PairApiError for network, 401, and 429 failures', async () => {

@@ -292,6 +292,9 @@ function initMobileClient(): void {
         await client.connect(token, remoteVideo);
       }
     } catch (err) {
+      if (!desktopScreen.classList.contains('hidden')) {
+        showPairing();
+      }
       pairError.textContent = err instanceof Error ? err.message : 'Pairing failed';
       if (
         troubleCard &&

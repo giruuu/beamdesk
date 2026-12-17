@@ -17,9 +17,9 @@
    - **Windows:** `Start BeamDesk.bat`
 
 2. **Quick 1-Minute Computer Check**  
-   BeamDesk automatically opens a local setup & pairing page in your browser (`http://127.0.0.1:8443/host`). Follow the green checklist for:
-   - **FFmpeg:** Run `Install-FFmpeg.bat` on Windows or `brew install ffmpeg` on Mac.
-   - **Mac Permissions:** Enable **Screen Recording** and **Accessibility** when prompted.
+   BeamDesk automatically opens a local setup & pairing page in your browser (`http://127.0.0.1:8443/host`). Make sure your computer and phone are on the **same Wi-Fi network**, then follow the green checklist for:
+   - **FFmpeg:** Run `Install-FFmpeg.bat` on Windows, or run `brew install ffmpeg` on Mac (using [Homebrew](https://brew.sh)).
+   - **Mac Permissions:** When launched via `BeamDesk.app` or `Start BeamDesk.command`, keep the Terminal window open (`Control+C` stops sharing) and grant **Terminal** (or BeamDesk if run directly) **Screen Recording** and **Accessibility** permissions when prompted.
 
 3. **Scan & Control**  
    Point your phone's camera at the QR code on screen, open the link in **Chrome** (Android) or **Safari** (iPhone), and tap **Connect**.  
@@ -47,7 +47,7 @@
   Right-click **BeamDesk** (or `Start BeamDesk.command`) → click **Open** → click **Open** again in the confirmation dialog.
 
 - **My phone connects, or shows a black screen, or clicks don't move the mouse:**  
-  Open the BeamDesk setup page (`http://127.0.0.1:8443/host`) on your computer and verify that **FFmpeg** is installed and both **Screen Recording** and **Accessibility** are enabled. On macOS, **quit and reopen BeamDesk** after enabling Screen Recording for the first time.
+  Open the BeamDesk setup page (`http://127.0.0.1:8443/host`) on your computer and verify that **FFmpeg** is installed and both **Screen Recording** and **Accessibility** are enabled for **Terminal** (when using `BeamDesk.app` / `Start BeamDesk.command`) or BeamDesk. On macOS, **quit and reopen Terminal and BeamDesk** after enabling Screen Recording for the first time.
 
 - **Windows SmartScreen or Firewall popup:**  
   If Windows SmartScreen appears, click **More info → Run anyway**. When Windows Firewall asks, allow BeamDesk on **Private networks** (your home Wi-Fi).
@@ -66,7 +66,7 @@
   Install [Tailscale](https://tailscale.com/) on both your computer and your phone. Once connected, pick your `100.x.x.x` Tailscale address in the BeamDesk dashboard's **Wi-Fi / Network Selector** and scan the updated QR code.
 
 - **Option B — Self-Hosted Internet Relay (Advanced):**  
-  Run `beamdesk-relay` (available in **Releases** or built from `relay/`), configured via [.env.example](.env.example) or CLI flags, on a VPS or home server. Then enter your Relay URL (and optional STUN/TURN server) in the **Away from Home / Internet Relay (Advanced)** section of the BeamDesk dashboard.
+  Run `beamdesk-relay --web-dir ./web` (available in **Releases** with the bundled `./web` files, or built from `relay/` with `WEB_DIR=./web` pointing to `agent/cmd/beamdesk/webdist`) on a VPS or home server behind an HTTPS/WSS reverse proxy. Set `RELAY_SECRET` in your shell or service environment (see [.env.example](.env.example); variables are read from the process environment, not loaded automatically from a `.env` file), then enter your Relay URL (and optional STUN/TURN server) in the **Away from Home / Internet Relay (Advanced)** section of the BeamDesk dashboard.
 
 ---
 
@@ -98,17 +98,19 @@ make package
 BeamDesk saves settings automatically to `config.json` in your OS user configuration directory (for example, `~/Library/Application Support/BeamDesk/config.json` on macOS or `%AppData%\BeamDesk\config.json` on Windows).
 
 You can override any setting via CLI flags:
-- `--port` — Listening port (default `8443`)
-- `--fps` — Capture frame rate (`30` or `60`, default `60`)
+- `--port` — Listening port (`1024–65535`, default `8443`)
+- `--fps` — Capture frame rate (`1–120`, default `60`)
 - `--tls` — Enable self-signed HTTPS
 - `--share-dir` — Shared Files Folder path (default `~/Downloads/BeamDesk`)
 - `--preferred-ip` — Preferred LAN/Tailscale IP address for QR pairing
-- `--no-open` — Do not open `http://127.0.0.1:8443/host` on startup
-- `--config` — Custom path to `config.json`
+- `--auto-open` — Automatically open the `/host` setup page on startup (default `true`; `--auto-open=false` disables it)
+- `--no-open` — Do not open the `/host` setup page on startup *(CLI-only flag)*
+- `--config` — Custom path to `config.json` *(CLI-only flag)*
+- `--web-dir` — Serve custom static web assets from a local directory instead of the embedded UI *(CLI-only flag)*
 - `--relay`, `--relay-secret` — Internet signaling relay URL and shared secret
 - `--stun`, `--turn`, `--turn-user`, `--turn-pass` — STUN/TURN ICE server settings
 
-Equivalent `BEAMDESK_*` environment variables are also supported—see [.env.example](.env.example) for the full list.
+Equivalent `BEAMDESK_*` environment variables are supported for all persisted settings (`BEAMDESK_PORT`, `BEAMDESK_FPS`, `BEAMDESK_TLS`, `BEAMDESK_SHARE_DIR`, `BEAMDESK_PREFERRED_IP`, `BEAMDESK_AUTO_OPEN`, `BEAMDESK_RELAY`, `BEAMDESK_RELAY_SECRET`, `BEAMDESK_STUN`, `BEAMDESK_TURN`, `BEAMDESK_TURN_USER`, `BEAMDESK_TURN_PASS`), plus `BEAMDESK_FFMPEG` to specify a custom `ffmpeg` executable path. (`--config`, `--no-open`, and `--web-dir` are CLI-only flags.) See [.env.example](.env.example) for the complete list of agent and relay variables.
 
 ### Documentation
 - [Architecture Guide](docs/architecture.md)

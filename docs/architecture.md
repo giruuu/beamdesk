@@ -16,7 +16,7 @@ The repository is organized into three modules:
   - Provides a local `/host` setup dashboard where you can view the pairing QR code and 6-digit PIN, manage settings (saved locally in `config.json`), and inspect connection status.
   - Supports optional TLS (`BEAMDESK_TLS`) with an auto-generated self-signed ECDSA certificate or plain HTTP on LAN.
 - **Pairing & Session Auth (`agent/internal/auth`):**
-  - Generates a 6-digit pairing PIN on startup and exchanges it for a short-lived session bearer token via `POST /api/pair` (rate-limited after failed attempts).
+  - Generates a 6-digit pairing PIN on startup and exchanges it for a random 256-bit session bearer token via `POST /api/pair` (rate-limited after 5 failed attempts). Tokens remain valid for the lifetime of the running agent process.
   - WebSocket signaling requires a valid session token.
 - **WebRTC Engine (`agent/internal/rtc`, powered by `pion/webrtc/v4`):**
   - **Video Track:** Streams H.264 Constrained Baseline (`profile-level-id=42e01f`) for hardware-accelerated decoding on iOS Safari and Android Chrome.
@@ -41,7 +41,7 @@ The repository is organized into three modules:
     - Two-finger vertical drag → Scroll wheel
     - Pinch → Client-side viewport zoom and pan
 - **Controls & HUD:**
-  - Soft keyboard toggle, sticky modifier bar (`Ctrl`, `Cmd`/`Win`, `Alt`, `Esc`, `Tab`), and a live connection HUD (FPS, RTT, bitrate).
+  - Soft keyboard toggle, sticky modifier bar (`Ctrl`, `Cmd`/`Win`, `Alt`, `Esc`, `Tab`), and a live connection HUD (FPS and RTT).
 - **File Transfer (`web/src/files.ts`):**
   - Mobile UI for uploading files to and downloading files from the desktop's shared directory.
 - **PWA (`web/public/manifest.json`, `web/public/icon.svg`):**
@@ -50,7 +50,7 @@ The repository is organized into three modules:
 ### 3. `relay/` — Optional Internet Signaling Relay (Go)
 
 - Lightweight WebSocket room-based relay that forwards SDP offers/answers and ICE candidates between the desktop agent and mobile client when connecting outside the local network.
-- Optionally serves the static `web/` bundle (`WEB_DIR`) and provides ICE server configuration (`STUN_URL`, `TURN_URL`, `TURN_USER`, `TURN_PASS`) protected by `RELAY_SECRET`.
+- Optionally serves the static `web/` bundle (`WEB_DIR`) and provides STUN/TURN ICE server configuration (`/api/ice`); `RELAY_SECRET` restricts room creation on `/ws` (via `X-Relay-Secret` header or `?secret=`).
 
 ## Connection Data Flow
 
@@ -68,7 +68,7 @@ The repository is organized into three modules:
 - **Security:**
   - Constant-time PIN verification with brute-force lockout on repeated failures.
   - WebRTC DTLS-SRTP encryption by default for all media and DataChannel traffic.
-  - Session tokens scoped to the active session.
+  - Session bearer tokens are valid only for the active agent process run.
 
 ## Testing
 

@@ -190,17 +190,30 @@ export function buildQrImageUrl(selectedIP: string, cacheBust: number, baseUrl =
   return `${base}/api/host/qr.png?${params.toString()}`;
 }
 
-export function buildHostConfigPatch(form: HostSettingsFormInput): HostConfigPatch {
-  const portNum =
-    typeof form.port === 'number' ? form.port : Number.parseInt(String(form.port).trim(), 10);
-  if (!Number.isInteger(portNum) || portNum < 1024 || portNum > 65535) {
+function parseWholeNumber(value: string | number): number | null {
+  if (typeof value === 'number') {
+    return Number.isInteger(value) ? value : null;
+  }
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return null;
+  }
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
+export function buildHostConfigPatch(
+  form: HostSettingsFormInput,
+  baseline?: HostConfigView,
+): HostConfigPatch {
+  const portNum = parseWholeNumber(form.port);
+  if (portNum === null || portNum < 1024 || portNum > 65535) {
     throw new Error('Port must be a whole number between 1024 and 65535.');
   }
 
-  const fpsNum =
-    typeof form.fps === 'number' ? form.fps : Number.parseInt(String(form.fps).trim(), 10);
-  if (!Number.isInteger(fpsNum) || fpsNum < 1 || fpsNum > 120) {
-    throw new Error('Video smoothness (FPS) must be between 1 and 120.');
+  const fpsNum = parseWholeNumber(form.fps);
+  if (fpsNum === null || fpsNum < 1 || fpsNum > 120) {
+    throw new Error('Video smoothness (FPS) must be a whole number between 1 and 120.');
   }
 
   const shareDir = form.shareDir.trim();
@@ -208,7 +221,7 @@ export function buildHostConfigPatch(form: HostSettingsFormInput): HostConfigPat
     throw new Error('Shared Files Folder cannot be empty.');
   }
 
-  const patch: HostConfigPatch = {
+  const normalized = {
     port: portNum,
     fps: fpsNum,
     tls: Boolean(form.tls),
@@ -219,6 +232,26 @@ export function buildHostConfigPatch(form: HostSettingsFormInput): HostConfigPat
     turnURL: form.turnURL.trim(),
     turnUser: form.turnUser.trim(),
   };
+
+  const patch: HostConfigPatch = baseline
+    ? {}
+    : {
+        ...normalized,
+      };
+
+  if (baseline) {
+    if (normalized.port !== baseline.port) patch.port = normalized.port;
+    if (normalized.fps !== baseline.fps) patch.fps = normalized.fps;
+    if (normalized.tls !== baseline.tls) patch.tls = normalized.tls;
+    if (normalized.shareDir !== baseline.shareDir) patch.shareDir = normalized.shareDir;
+    if (normalized.autoOpenBrowser !== baseline.autoOpenBrowser) {
+      patch.autoOpenBrowser = normalized.autoOpenBrowser;
+    }
+    if (normalized.relayURL !== baseline.relayURL) patch.relayURL = normalized.relayURL;
+    if (normalized.stunURL !== baseline.stunURL) patch.stunURL = normalized.stunURL;
+    if (normalized.turnURL !== baseline.turnURL) patch.turnURL = normalized.turnURL;
+    if (normalized.turnUser !== baseline.turnUser) patch.turnUser = normalized.turnUser;
+  }
 
   const nextRelaySecret = form.relaySecret.trim();
   if (nextRelaySecret.length > 0) {
@@ -711,7 +744,7 @@ export async function initHostDashboard(): Promise<void> {
     const reopenNote = el(
       'div',
       'host-note',
-      'Note: After enabling Screen Recording in System Settings, macOS may ask you to quit and reopen BeamDesk before live video can start.',
+      'Note: If you opened BeamDesk via BeamDesk.app or Start BeamDesk.command, grant permissions to Terminal (or BeamDesk if run directly). After enabling Screen Recording, macOS may ask you to quit and reopen before live video starts.',
     );
     stepCard.appendChild(reopenNote);
 
@@ -764,8 +797,8 @@ export async function initHostDashboard(): Promise<void> {
           kind: 'info',
           text:
             target === 'screen_recording'
-              ? 'Check macOS System Settings → Privacy & Security → Screen Recording. Quit and reopen BeamDesk if macOS prompts you.'
-              : 'Check macOS System Settings → Privacy & Security → Accessibility and enable BeamDesk.',
+              ? 'Check macOS System Settings → Privacy & Security → Screen Recording and enable Terminal (when launched from BeamDesk.app) or BeamDesk. Quit and reopen if macOS prompts you.'
+              : 'Check macOS System Settings → Privacy & Security → Accessibility and enable Terminal (when launched from BeamDesk.app) or BeamDesk.',
         };
       } catch (err) {
         topNotice = { kind: 'error', text: formatHostApiError(err) };
@@ -821,24 +854,33 @@ export async function initHostDashboard(): Promise<void> {
     const pairGrid = el('div', 'host-pair-grid');
 
     // Left: QR frame
+    const candidates = status.candidateIPs ?? [];
+    const hasNoLanWithoutRelay = !status.relayPairURL && candidates.length === 0;
     const qrCol = el('div', 'host-qr-col');
     const qrFrame = el('div', 'host-qr-frame');
     const qrImg = el('img', 'host-qr-img');
-    const qrIP =
-      status.relayPairURL || !(status.candidateIPs ?? []).some((c) => c.ip === status.selectedIP)
-        ? ''
-        : status.selectedIP;
-    qrImg.alt = `BeamDesk pairing QR code for ${status.relayPairURL || status.pairURL}`;
-    qrImg.src = buildQrImageUrl(qrIP, qrCacheBust);
     const qrFallback = el(
       'div',
       'host-qr-fallback hidden',
       'QR image unavailable. Open the pairing link below on your phone.',
     );
-    qrImg.addEventListener('error', () => {
+    if (hasNoLanWithoutRelay) {
       qrImg.classList.add('hidden');
+      qrFallback.textContent =
+        'No Wi-Fi or local network address detected. Connect this computer to Wi-Fi and click Refresh to generate a phone QR code.';
       qrFallback.classList.remove('hidden');
-    });
+    } else {
+      const qrIP =
+        status.relayPairURL || !candidates.some((c) => c.ip === status.selectedIP)
+          ? ''
+          : status.selectedIP;
+      qrImg.alt = `BeamDesk pairing QR code for ${status.relayPairURL || status.pairURL}`;
+      qrImg.src = buildQrImageUrl(qrIP, qrCacheBust);
+      qrImg.addEventListener('error', () => {
+        qrImg.classList.add('hidden');
+        qrFallback.classList.remove('hidden');
+      });
+    }
     qrFrame.append(qrImg, qrFallback);
     const qrCaption = el(
       'span',
@@ -873,8 +915,12 @@ export async function initHostDashboard(): Promise<void> {
     netSelect.id = 'host-ip-select';
     netSelect.disabled = busyAction;
 
-    const candidates = status.candidateIPs ?? [];
-    if (candidates.length === 0) {
+    if (hasNoLanWithoutRelay) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = 'No Wi-Fi / LAN address detected';
+      netSelect.appendChild(opt);
+    } else if (candidates.length === 0) {
       const opt = document.createElement('option');
       opt.value = status.selectedIP || '';
       opt.textContent = status.selectedIP
@@ -911,7 +957,9 @@ export async function initHostDashboard(): Promise<void> {
         qrCacheBust = Date.now();
         topNotice = {
           kind: 'ok',
-          text: `Updated pairing QR code for network address ${nextIP}.`,
+          text: res.status.relayPairURL
+            ? `Updated local Wi-Fi pairing link for ${nextIP} (QR code continues using your active Internet Relay link).`
+            : `Updated pairing QR code for network address ${nextIP}.`,
         };
       } catch (err) {
         topNotice = { kind: 'error', text: formatHostApiError(err) };
@@ -933,10 +981,16 @@ export async function initHostDashboard(): Promise<void> {
     const urlField = el('div', 'host-field');
     const urlLabel = el('span', 'host-field-label', 'Local Wi-Fi Pairing Link');
     const urlRow = el('div', 'host-cmd-row');
-    const urlCode = el('code', 'host-cmd-code', status.pairURL || 'Unavailable');
+    const urlCode = el(
+      'code',
+      'host-cmd-code',
+      hasNoLanWithoutRelay
+        ? 'Connect to Wi-Fi to get a local pairing link'
+        : status.pairURL || 'Unavailable',
+    );
     const copyLinkBtn = el('button', 'host-btn secondary', 'Copy Pairing Link');
     copyLinkBtn.type = 'button';
-    copyLinkBtn.disabled = !status.pairURL;
+    copyLinkBtn.disabled = hasNoLanWithoutRelay || !status.pairURL;
     copyLinkBtn.addEventListener('click', async () => {
       const ok = await copyTextToClipboard(status.pairURL);
       flashButtonLabel(copyLinkBtn, ok ? 'Copied!' : 'Copy Failed', 'Copy Pairing Link');
@@ -1370,25 +1424,34 @@ export async function initHostDashboard(): Promise<void> {
 
       let patch: HostConfigPatch;
       try {
-        patch = buildHostConfigPatch({
-          port: portInput.value,
-          fps: fpsSelect.value,
-          tls: tlsCheckbox.checked,
-          shareDir: shareDirInput.value,
-          autoOpenBrowser: autoOpenCheckbox.checked,
-          relayURL: relayUrlInput.value,
-          relaySecret: relaySecretInput.value,
-          clearRelaySecret: clearRelaySecretCheckbox.checked,
-          stunURL: stunUrlInput.value,
-          turnURL: turnUrlInput.value,
-          turnUser: turnUserInput.value,
-          turnPass: turnPassInput.value,
-          clearTurnPass: clearTurnPassCheckbox.checked,
-        });
+        patch = buildHostConfigPatch(
+          {
+            port: portInput.value,
+            fps: fpsSelect.value,
+            tls: tlsCheckbox.checked,
+            shareDir: shareDirInput.value,
+            autoOpenBrowser: autoOpenCheckbox.checked,
+            relayURL: relayUrlInput.value,
+            relaySecret: relaySecretInput.value,
+            clearRelaySecret: clearRelaySecretCheckbox.checked,
+            stunURL: stunUrlInput.value,
+            turnURL: turnUrlInput.value,
+            turnUser: turnUserInput.value,
+            turnPass: turnPassInput.value,
+            clearTurnPass: clearTurnPassCheckbox.checked,
+          },
+          currentStatus?.config,
+        );
       } catch (validationErr) {
         feedbackEl.classList.add('error');
         feedbackEl.textContent =
           validationErr instanceof Error ? validationErr.message : 'Invalid settings.';
+        return;
+      }
+
+      if (Object.keys(patch).length === 0) {
+        feedbackEl.classList.add('ok');
+        feedbackEl.textContent = 'All settings are already up to date.';
         return;
       }
 

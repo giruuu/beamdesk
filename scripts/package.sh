@@ -76,17 +76,18 @@ package_relay() {
     mkdir -p "$dir"
     (cd relay && GOOS=linux GOARCH="$goarch" CGO_ENABLED=0 \
         go build -trimpath -ldflags "-s -w" -o "$dir/beamdesk-relay" .)
+    cp -R agent/cmd/beamdesk/webdist "$dir/web"
     cat > "$dir/README-RELAY.txt" <<'README'
 BeamDesk signaling relay for Linux
 
-Run ./beamdesk-relay to listen on port 8080. Set PORT to change the port.
-Set RELAY_SECRET to restrict room creation and use the same value with
-the agent's -relay-secret option. For public access use an HTTPS reverse
-proxy with WebSocket support. To serve the browser client too, set WEB_DIR
-to the directory containing the built web files. Check /health for status.
+Run ./beamdesk-relay --web-dir ./web to serve the pairing web app and listen on
+port 8080 (or set WEB_DIR=./web and PORT=8080). Set RELAY_SECRET to restrict
+room creation and enter the same value in BeamDesk's Relay Shared Secret field
+(or --relay-secret). For public HTTPS/WSS access, place beamdesk-relay behind a
+TLS reverse proxy with WebSocket support. Check /health for status.
 README
     COPYFILE_DISABLE=1 tar -czf "$stage/BeamDesk-Relay-Linux-$arch.tar.gz" \
-        -C "$dir" beamdesk-relay README-RELAY.txt
+        -C "$dir" beamdesk-relay README-RELAY.txt web
 }
 
 IFS=, read -r -a selected <<< "$targets"
