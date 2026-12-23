@@ -135,4 +135,4 @@ For more detail, see the [architecture guide](docs/architecture.md) and [setup U
 
 ## License
 
-You can use, modify, and share BeamDesk for noncommercial purposes under the [BeamDesk Noncommercial License](LICENSE). Commercial use, including internal use by a for-profit business, requires prior written permission from the copyright holders.
+BeamDesk is licensed under the [MIT License](LICENSE).
